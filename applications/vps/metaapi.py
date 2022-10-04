@@ -1,17 +1,16 @@
 import asyncio
-from turtle import clear
-from unittest import result
 from metaapi_cloud_sdk import MetaApi, CopyFactory
 from metaapi_cloud_sdk.clients.metaApi.tradeException import TradeException
 from datetime import datetime, timedelta
 
-token = "REDACTED_HISTORICAL_CREDENTIAL"
+app_token = "REDACTED_HISTORICAL_CREDENTIAL"
+account_token = "REDACTED_HISTORICAL_CREDENTIAL"
 master_account_id = "7bfe546b-1a05-4d2d-8f7d-744206ccab1c"
-slave_account_id = "5a54fddf-00b9-4e40-9154-8b65781acdbe"
+slave_account_id = "5ad1bbc5-0eae-4f1b-a2d7-198a1d334284"
 
 
 async def create_server_mt5(name, login, password, server):
-    api = MetaApi(token)
+    api = MetaApi(app_token)
 
     try:
         account = await api.metatrader_account_api.create_account(account={
@@ -19,7 +18,7 @@ async def create_server_mt5(name, login, password, server):
             'type': 'cloud',
             'login': login,
             'platform': 'mt5',
-            'region': 'vint-hill',
+            'region': 'new-york',
             # password can be investor password for read-only access
             'password': password,
             'server': server,
@@ -52,8 +51,8 @@ async def create_server_mt5(name, login, password, server):
 
 
 async def configure_copyfactory(slave_account_id):
-    api = MetaApi(token)
-    copy_factory = CopyFactory(token)
+    api = MetaApi(app_token)
+    copy_factory = CopyFactory(app_token)
 
     try:
         master_metaapi_account = await api.metatrader_account_api.get_account(master_account_id)
@@ -91,14 +90,9 @@ async def configure_copyfactory(slave_account_id):
     except Exception as err:
         print(api.format_error(err))
 
-name = "Dominic Santiago"
-login = '48119593'
-password = "REDACTED_HISTORICAL_CREDENTIAL"
-server = "HFMarketsGlobal-Demo"
-
 
 async def delete_server_mt5(account_id):
-    api = MetaApi(token)
+    api = MetaApi(app_token)
 
     account = await api.metatrader_account_api.get_account(account_id=account_id)
 
@@ -107,3 +101,4 @@ async def delete_server_mt5(account_id):
 
     except Exception as err:
         print(err.details)
+
