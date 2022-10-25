@@ -1,10 +1,13 @@
 import asyncio
+
+from numpy import rint
+from fortuna_303.settings.local import get_secret
 from metaapi_cloud_sdk import MetaApi, CopyFactory
 from metaapi_cloud_sdk.clients.metaApi.tradeException import TradeException
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
+import psycopg2
 
 app_token = "REDACTED_HISTORICAL_CREDENTIAL"
-account_token = "REDACTED_HISTORICAL_CREDENTIAL"
 master_account_id = "7bfe546b-1a05-4d2d-8f7d-744206ccab1c"
 slave_account_id = "5ad1bbc5-0eae-4f1b-a2d7-198a1d334284"
 
@@ -25,11 +28,12 @@ async def create_server_mt5(name, login, password, server):
             'application': 'MetaApi',
             'copyFactoryRoles': ['SUBSCRIBER'],
             'magic': 0,
-            'quoteStreamingIntervalInSeconds': 2.5, # set to 0 to receive quote per tick
-            'reliability': 'high' # set this field to 'high' value if you want to increase uptime of your account (recommended for production environments)
+            'quoteStreamingIntervalInSeconds': 2.5,  # set to 0 to receive quote per tick
+            # set this field to 'high' value if you want to increase uptime of your account (recommended for production environments)
+            'reliability': 'high'
         })
-        return {'id': account.id, 'access_token': account.access_token }
-        
+        return {'id': account.id, 'access_token': account.access_token}
+
     except Exception as err:
         # errores de proceso
         if hasattr(err, 'details'):
@@ -46,7 +50,7 @@ async def create_server_mt5(name, login, password, server):
 
         elif err.details == 'E_SERVER_TIMEZONE':
             print(err)
-        
+
         print(err.details)
 
 
@@ -69,7 +73,8 @@ async def configure_copyfactory(slave_account_id):
 
         configuration_api = copy_factory.configuration_api
         strategies = await configuration_api.get_strategies()
-        strategy = next((s for s in strategies if s['accountId'] == master_metaapi_account.id), None)
+        strategy = next(
+            (s for s in strategies if s['accountId'] == master_metaapi_account.id), None)
         if strategy:
             strategy_id = strategy['_id']
         else:
