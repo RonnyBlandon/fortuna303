@@ -1,16 +1,13 @@
 import asyncio
-
 from numpy import rint
 from fortuna_303.settings.local import get_secret
 from metaapi_cloud_sdk import MetaApi, CopyFactory
 from metaapi_cloud_sdk.clients.metaApi.tradeException import TradeException
 from datetime import datetime, timedelta, date
 import psycopg2
+from applications.vps.models import AccountMt5
 
-app_token = "REDACTED_HISTORICAL_CREDENTIAL"
-master_account_id = "7bfe546b-1a05-4d2d-8f7d-744206ccab1c"
-slave_account_id = "5ad1bbc5-0eae-4f1b-a2d7-198a1d334284"
-
+app_token = get_secret("METAAPI_TOKEN")
 
 async def create_server_mt5(name, login, password, server):
     api = MetaApi(app_token)
@@ -59,11 +56,9 @@ async def configure_copyfactory(slave_account_id):
     copy_factory = CopyFactory(app_token)
 
     try:
-        master_metaapi_account = await api.metatrader_account_api.get_account(master_account_id)
-        if (master_metaapi_account is None) or master_metaapi_account.copy_factory_roles is None or 'PROVIDER' not \
-                in master_metaapi_account.copy_factory_roles:
-            raise Exception('Please specify PROVIDER copyFactoryRoles value in your MetaApi '
-                            'account in order to use it in CopyFactory API')
+        provider_accounts = await api.metatrader_account_api.get_accounts(accounts_filter={'copyFactoryRoles': ['PROVIDER']})
+        if provider_accounts:
+            master_metaapi_account = provider_accounts[0]
 
         slave_metaapi_account = await api.metatrader_account_api.get_account(slave_account_id)
         if (slave_metaapi_account is None) or slave_metaapi_account.copy_factory_roles is None or 'SUBSCRIBER' not \
