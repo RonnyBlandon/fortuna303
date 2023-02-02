@@ -3,11 +3,12 @@ from fortuna_303.settings.base import get_secret
 
 """Funciones para usar la api de PAYPAL"""
 
+link_main_api = "https://api-m.paypal.com"
 redirect_page = "https://fortuna303.com/"
 
 def create_order_paypal(amount: float, description: str):
 
-    url = 'https://api-m.sandbox.paypal.com/v2/checkout/orders'
+    url = link_main_api + '/v2/checkout/orders'
     auth_user = (get_secret('PAYPAL_CLIENT_ID'), get_secret('PAYPAL_CLIENT_SECRET'))
     headers = {'Content-Type': 'application/json'}
     order = {
@@ -41,7 +42,7 @@ def create_order_paypal(amount: float, description: str):
 
 def create_renewal_order_paypal(case: str, payment_id: int, amount: float, description: str):
 
-    url = 'https://api-m.sandbox.paypal.com/v2/checkout/orders'
+    url = link_main_api + '/v2/checkout/orders'
     auth_user = ('REMOVED',
                  'REMOVED')
     headers = {'Content-Type': 'application/json'}
@@ -76,7 +77,7 @@ def create_renewal_order_paypal(case: str, payment_id: int, amount: float, descr
 
 # Despues de que el usuario pague se debe capturar el pago para que se refleje en la cuenta paypal
 def capture_order_paypal(id_order):
-    url = 'https://api.sandbox.paypal.com/v2/checkout/orders/'+id_order+'/capture'
+    url = link_main_api + '/v2/checkout/orders/'+id_order+'/capture'
     auth_user = ('REMOVED',
                  'REMOVED')
     headers = {'Content-Type': 'application/json'}
