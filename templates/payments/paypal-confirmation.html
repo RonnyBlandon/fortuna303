@@ -1,0 +1,26 @@
+
+{% extends 'base.html' %}
+
+{% block title %}Confirmar pago PayPal{% endblock %}
+
+{% block content %}
+{% include 'includes/header.html' %}
+<h1>Confirmar pago PayPal</h1>
+<p>Importe: {{ attempt.amount }} USD</p>
+{% if attempt.status == 'open' %}
+<form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="token" value="{{ attempt.provider_order }}">
+    <button type="submit">Confirmar pago</button>
+</form>
+{% endif %}
+{% if messages %}
+<ul class="messages">
+    {% for message in messages %}
+    <li>{{ message }}</li>
+    {% endfor %}
+</ul>
+{% endif %}
+<p><a href="{% url 'payments_app:payments' %}">Volver a mis pagos</a></p>
+{% include 'includes/footer.html' %}
+{% endblock %}

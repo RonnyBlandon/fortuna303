@@ -4,6 +4,12 @@ from django.contrib.auth.models import BaseUserManager
 
 class UserManager(BaseUserManager, models.Manager):
 
+    def get_by_natural_key(self, username):
+        try:
+            return super().get_by_natural_key(username)
+        except self.model.DoesNotExist:
+            return super().get_by_natural_key(username.lower())
+
     def _create_user(self, name, last_name, email, account_level, password, is_staff, is_superuser, is_active, **extra_fields):
         user = self.model(
             name=name,
@@ -26,25 +32,12 @@ class UserManager(BaseUserManager, models.Manager):
         return self._create_user(name, last_name, email, account_level, password, False, False, False, **extra_fields)
 
 
-    def create_superuser(self, name, last_name, email, account_level, password=None, **extra_fields):
+    def create_superuser(self, name, last_name, email, account_level=None, password=None, *, level=None, **extra_fields):
+        from .models import Level
+
         if account_level is None:
-            # Establecer un valor predeterminado para account_level si no se proporciona
-            account_level = 2
+            account_level = Level.objects.using(self.db).get(pk=level)
         return self._create_user(name, last_name, email, account_level, password, True, True, True, **extra_fields)
-
-
-    def cod_validation(self, id_user, validation_code):
-        if self.filter(id=id_user, validation_code=validation_code):
-            return True
-        else:
-            return False
-
-
-    def email_exists(self, email: str):
-        if self.filter(email=email):
-            return True
-        else:
-            return False
 
 
     def get_level_user(self, id):

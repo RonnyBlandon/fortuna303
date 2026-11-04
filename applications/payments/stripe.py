@@ -1,97 +1,113 @@
+
 import stripe
-from fortuna_303.settings.base import get_secret
+from django.conf import settings
+from django.db import transaction
+from django.urls import reverse
+
 from applications.users.models import User
+from fortuna_303.settings.secrets import get_secret
 
+from .protocol import InvalidPayment, ProviderUnavailable, checkout_url, valid_identifier
+
+
+# Versión publicada con stripe-python 16.1.0, independiente del endpoint de webhooks.
+STRIPE_API_VERSION = "2026-10-28.endive"
+stripe.api_version = STRIPE_API_VERSION
 stripe.api_key = get_secret("STRIPE_PRIVATE_KEY")
-
-redirect_page = "https://fortuna303.com/"
-
-
-def create_customer_stripe(id_user: int):
-    user = User.objects.filter(id=id_user)
-    email = user[0].email
-    name = user[0].name
-    last_name = user[0].last_name
-
-    customer = stripe.Customer.create(
-        description="Este usuario es cliente de fortuna303.com",
-        email=email,
-        name=name + " " + last_name
-    )
-
-    user.update(id_customer_stripe=customer['id'])
-    return user[0].id_customer_stripe
+stripe.default_http_client = stripe.RequestsClient(timeout=10)
 
 
-def verify_id_customer_stripe(id_user: int):
-    id_customer = User.objects.get_id_customer_stripe(id_user)
-    user = User.objects.filter(id=id_user)
-    email = user[0].email
-
-    if not id_customer:
-        customers_exists = stripe.Customer.search(query=f"email:'{email}'",)
-
-        if customers_exists['data']:
-            user.update(id_customer_stripe=customers_exists['data'][0].id)
-            id_customer = customers_exists['data'][0].id
-        else:
-            id_customer = create_customer_stripe(id_user)
+@transaction.atomic
+def stripe_customer(user_id):
+    user = User.objects.select_for_update().get(pk=user_id)
+    existing = user.id_customer_stripe
+    if existing and (
+        not valid_identifier(existing, "cus_")
+        or User.objects.filter(id_customer_stripe=existing).exclude(pk=user.pk).exists()
+    ):
+        raise InvalidPayment("El cliente Stripe requiere revisión.")
+    if existing:
+        customer = stripe.Customer.retrieve(existing)
     else:
-        customers_exists = stripe.Customer.search(query=f"email:'{email}'",)
-        if not customers_exists['data']:
-            id_customer = create_customer_stripe(id_user)
-        else:
-            data_customer = customers_exists['data'][0]
-            if data_customer['id'] != id_customer:
-                user.update(id_customer_stripe=customers_exists['data'][0].id)
-                id_customer = customers_exists['data'][0].id
+        customer = stripe.Customer.create(
+            email=user.email, name=user.get_full_name(), metadata={"fortuna_user": str(user.pk)},
+            idempotency_key=f"fortuna303-customer-{user.pk}",
+        )
+    customer = customer.to_dict()
+    customer_id = customer.get("id")
+    metadata = customer.get("metadata") or {}
+    if (
+        not isinstance(metadata, dict) or
+        not valid_identifier(customer_id, "cus_")
+        or (existing and existing != customer_id)
+        or customer.get("deleted")
+        or customer.get("livemode") is not settings.PAYMENTS_LIVE_MODE
+        or not isinstance(customer.get("email"), str) or customer["email"].casefold() != user.email.casefold()
+        or metadata.get("fortuna_user", str(user.pk)) != str(user.pk)
+        or User.objects.filter(id_customer_stripe=customer_id).exclude(pk=user.pk).exists()
+    ):
+        raise InvalidPayment("El cliente Stripe no coincide con el usuario.")
+    if not existing:
+        user.id_customer_stripe = customer_id
+        user.save(update_fields=["id_customer_stripe"])
+    return customer_id
 
-    return id_customer
 
-
-def create_order_stripe(id_user: int, amount: float, description: str):
-    amount_cents = int(amount * 100)
-    id_customer = verify_id_customer_stripe(id_user)
-
-    session = stripe.checkout.Session.create(
-        payment_method_types=['card'],
+def create_session(attempt):
+    return stripe.checkout.Session.create(
+        mode="payment", payment_method_types=["card"],
         line_items=[{
-            'price_data': {
-                'currency': 'usd',
-                'product_data': {'name': description},
-                'unit_amount': amount_cents
+            "price_data": {
+                "currency": "usd", "unit_amount": int(attempt.amount * 100),
+                "product_data": {"name": attempt.description},
             },
-            'quantity': 1,
+            "quantity": 1,
         }],
-        mode='payment',
-        metadata={'custom_id': 'first_payment', 'id_user': id_user},
-        customer=id_customer,
-        success_url=redirect_page + '/payments/',
-        cancel_url=redirect_page + '/payments/'
-    )
-    return session.url
+        client_reference_id=attempt.reference, metadata={"payment_ref": attempt.reference},
+        customer=attempt.provider_customer,
+        success_url="https://fortuna303.com" + reverse("payments_app:payments"),
+        cancel_url="https://fortuna303.com" + reverse("payments_app:payments"),
+        idempotency_key=attempt.reference,
+    ).to_dict()
 
 
-def create_renewal_order_stripe(id_user: int, amount: float, description: str, metadata: dict):
-    amount_cents = int(amount * 100)
-    id_customer = verify_id_customer_stripe(id_user)
+def retrieve_session(order_id):
+    if not valid_identifier(order_id, "cs_"):
+        raise InvalidPayment("Sesión Stripe inválida.")
+    return stripe.checkout.Session.retrieve(order_id).to_dict()
 
-    metadata['id_user'] = id_user
 
-    session = stripe.checkout.Session.create(
-        payment_method_types=['card'],
-        line_items=[{
-            'price_data': {
-                'currency': 'usd',
-                'product_data': {'name': description},
-                'unit_amount': amount_cents
-            },
-            'quantity': 1,
-        }],
-        mode='payment',
-        metadata=metadata,
-        customer=id_customer,
-        success_url=redirect_page + '/payments/',
-        cancel_url=redirect_page + '/payments/'
-    )
-    return session.url
+def validate_session(attempt, session):
+    metadata = session.get("metadata") or {}
+    if (
+        not isinstance(metadata, dict) or session.get("object") != "checkout.session"
+        or not valid_identifier(session.get("id"), "cs_")
+        or (attempt.provider_order is not None and session["id"] != attempt.provider_order)
+        or session.get("livemode") is not settings.PAYMENTS_LIVE_MODE
+        or session.get("mode") != "payment"
+        or metadata.get("payment_ref") != attempt.reference
+        or session.get("client_reference_id") != attempt.reference
+        or not valid_identifier(attempt.provider_customer, "cus_")
+        or session.get("customer") != attempt.provider_customer
+        or session.get("currency") != "usd"
+        or type(session.get("amount_total")) is not int
+        or session["amount_total"] != int(attempt.amount * 100)
+    ):
+        raise InvalidPayment("La sesión Stripe no coincide con el pago local.")
+
+
+def session_result(session, failed=False):
+    status = session.get("status")
+    payment_status = session.get("payment_status")
+    if status == "complete" and payment_status == "paid":
+        reference = session.get("payment_intent")
+        if not valid_identifier(reference, "pi_"):
+            raise InvalidPayment("Stripe no devolvió un PaymentIntent válido.")
+        return "paid", reference
+    if payment_status == "unpaid" and (status == "expired" or (status == "complete" and failed)):
+        return "closed", None
+    return "open", None
+
+
+def session_url(session):
+    return checkout_url(session.get("url"), "checkout.stripe.com")

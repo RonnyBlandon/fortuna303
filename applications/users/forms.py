@@ -1,270 +1,119 @@
 from django import forms
-from django.contrib.auth import authenticate
-from django.contrib.auth.hashers import check_password
-from captcha.fields import ReCaptchaField
-from captcha.widgets import ReCaptchaV3
-# Importar modelos de la app users
+from django.contrib.auth import authenticate, password_validation
+from django.core.exceptions import ValidationError
+from django_recaptcha.fields import ReCaptchaField
+from django_recaptcha.widgets import ReCaptchaV3
+
 from .models import User
 
-# Formulario de Registro de usuario
+
+def widget(widget_type, placeholder):
+    return widget_type(attrs={"class": "form-register__input", "placeholder": placeholder})
+
+
+def password_field(placeholder):
+    return forms.CharField(strip=False, max_length=128, widget=widget(forms.PasswordInput, placeholder))
+
+
+def validate_new_password(form, user):
+    password = form.cleaned_data.get("password1")
+    confirmation = form.cleaned_data.get("password2")
+    if password is None or confirmation is None:
+        return
+
+    if password != confirmation:
+        form.add_error("password2", "Las contraseñas no coinciden.")
+        return
+
+    if (
+        any(char.isspace() for char in password)
+        or not any(char.islower() for char in password)
+        or not any(char.isupper() for char in password)
+        or not any(char.isnumeric() for char in password)
+    ):
+        form.add_error("password2", "Use mayúsculas, minúsculas y números, sin espacios.")
+    try:
+        password_validation.validate_password(password, user)
+    except ValidationError as error:
+        form.add_error("password2", error)
+
+
 class UserRegisterForm(forms.ModelForm):
-    # Campos de las contraseña para el formulario de registro de usuario
-    password1 = forms.CharField(
-        required = True,
-    	widget = forms.PasswordInput(
-            attrs= {
-                'class': 'form-register__input', 
-                'placeholder': 'Contraseña'
-            }
-        )
-    )
+    password1 = password_field("Contraseña")
+    password2 = password_field("Repetir contraseña")
+    captcha = ReCaptchaField(widget=ReCaptchaV3(action="register"))
 
-    password2 = forms.CharField(
-        required = True,
-    	widget = forms.PasswordInput(
-            attrs= {
-                'class': 'form-register__input', 
-                'placeholder': 'Repetir Contraseña'
-            }
-        )
-    )
-    captcha = ReCaptchaField(widget=ReCaptchaV3)
-
-    #captcha = ReCaptchaField(widget=ReCaptchaV3)
-    # clases Meta del formulario
     class Meta:
         model = User
-        fields = [
-            'name',
-            'last_name',
-            'email',
-        ]
-        widgets = {'name': forms.TextInput(
-            attrs = {'class': 'form-register__input', 'placeholder': 'Nombre'}
-        ),
-        'last_name': forms.TextInput(
-            attrs = {'class': 'form-register__input', 'placeholder': 'Apellido'}
-        ),
-        'email': forms.EmailInput(
-            attrs = {'class': 'form-register__input', 'placeholder': 'Correo Electronico'}
-        )}
-    
-    # Validacion de las contraseñas al crear usuario
-    def validate_password(self):
-        password1 = self.cleaned_data['password1']
-        password2 = self.cleaned_data['password2']
+        fields = ("name", "last_name", "email")
+        widgets = {
+            "name": widget(forms.TextInput, "Nombre"),
+            "last_name": widget(forms.TextInput, "Apellido"),
+            "email": widget(forms.EmailInput, "Correo electrónico"),
+        }
 
-        espacio = False
-        minuscula = False
-        mayuscula = False
-        numeros = False
+    def clean_email(self):
+        email = self.cleaned_data["email"].lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError("Ya existe una cuenta con este correo electrónico.")
+        return email
 
-        for c in password1:
-            if c.isspace():
-                espacio = True
-            if c.islower():
-                minuscula = True
-            if c.isupper():
-                mayuscula = True
-            if c.isnumeric():
-                numeros = True
-
-        if password1 != password2:
-            self.add_error('password2', 'Las contraseñas no coinciden.')
-        if len(password1) < 8:
-            self.add_error('password2', 'La contraseña debe contener al menos 8 caracteres.')
-        if espacio == True:
-            self.add_error('password2', 'La contraseña no debe contener espacios.')
-        if minuscula == False:
-            self.add_error('password2', 'La contraseña debe contener al menos una letra minúscula.')
-        if mayuscula == False:
-            self.add_error('password2', 'La contraseña debe contener al menos una letra mayúscula.')
-        if numeros == False:
-            self.add_error('password2', 'La contraseña debe contener al menos un numero.')
-    
     def clean(self):
-        # Validando si existe ya el correo electronico en la base de datos
-        email = self.cleaned_data['email']
-        email_exists = User.objects.email_exists(email)
-        if email_exists:
-            self.add_error('email', 'Ya existe una cuenta con este correo electrónico.')
+        data = super().clean()
+        validate_new_password(self, User(
+            name=data.get("name", ""),
+            last_name=data.get("last_name", ""),
+            email=data.get("email", ""),
+        ))
+        return data
 
-        UserRegisterForm.validate_password(self)
 
-    
-# Formulario de Inicio de Sesión
 class UserLoginForm(forms.Form):
+    email = forms.CharField(max_length=60, widget=widget(forms.EmailInput, "Correo electrónico"))
+    password = forms.CharField(strip=False, widget=widget(forms.PasswordInput, "Contraseña"))
+    captcha = ReCaptchaField(widget=ReCaptchaV3(action="login"))
 
-    email = forms.CharField(
-        required = True,
-        widget = forms.EmailInput(
-            attrs= {
-                'class': 'form-register__input', 
-                'placeholder': 'Correo Electronico'
-            }
-        )
-    )
+    def __init__(self, *args, request, **kwargs):
+        self.request = request
+        super().__init__(*args, **kwargs)
 
-    password = forms.CharField(
-        required = True,
-        widget = forms.PasswordInput(
-            attrs= {
-                'class': 'form-register__input', 
-                'placeholder': 'Contraseña'
-            }
-        )
-    )
-    captcha = ReCaptchaField(widget=ReCaptchaV3)
-
-
-    """ la funcion llamada clean es la primera validacion que hace django en un form por eso es que cada
-    funcion que sea para validar datos de un formulario debe tener el nombre "clean"  o "clean_Filename "
-    """
-
-    # Validacion del correo y contraseña del usuario para el inicio de sesión
     def clean(self):
-        cleaned_data = super(UserLoginForm, self).clean()
-        email = cleaned_data['email']
-        password = cleaned_data['password']
-
-        if not authenticate(email=email, password=password):
-            raise forms.ValidationError('Los datos de ususario no son correctos.')
-
-        return self.cleaned_data
+        data = super().clean()
+        if not self.errors:
+            self.user = authenticate(self.request, email=data["email"], password=data["password"])
+            if self.user is None:
+                raise forms.ValidationError("Los datos de usuario no son correctos.")
+        return data
 
 
-class UpdatePasswordForm(forms.Form):
-    password1 = forms.CharField(
-        required = True,
-        widget = forms.PasswordInput(
-            attrs= {
-                'class': 'form-register__input',
-                'placeholder': 'Contraseña Nueva'
-            }
-        )
-    )
-    password2 = forms.CharField(
-        required = True,
-        widget = forms.PasswordInput(
-            attrs= {
-                'class': 'form-register__input',
-                'placeholder': ' Repetir Contraseña Nueva'
-            }
-        )
-    )
-    password3 = forms.CharField(
-        required = True,
-        widget = forms.PasswordInput(
-            attrs= {
-                'class': 'form-register__input',
-                'placeholder': 'Contraseña Vieja'
-            }
-        )
-    )
+class NewPasswordForm(forms.Form):
+    password1 = password_field("Contraseña nueva")
+    password2 = password_field("Repetir contraseña nueva")
 
-    # Reescribimos la funcion __init__ para pasarle el email de usuario al formulario desde el view
-    def __init__(self, email, *args, **kwargs):
-        self.email = email
-        super(UpdatePasswordForm, self).__init__(*args, **kwargs)
+    def __init__(self, *args, user, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
 
-    # Validacion de las contraseñas para el cambio de las mismas
     def clean(self):
-        password3 = self.cleaned_data['password3']
-        
-        # recuperamos el password vieja del usuario y verificamos su vieja contrtaseña sea correcta
-        user = User.objects.get(email=self.email)
-        if not check_password(password3, user.password):
-            raise forms.ValidationError('La contraseña vieja no es correcta.')
+        data = super().clean()
+        validate_new_password(self, self.user)
+        return data
 
-        # Validando los passwords
-        UserRegisterForm.validate_password(self)
+
+class UpdatePasswordForm(NewPasswordForm):
+    password3 = forms.CharField(strip=False, widget=widget(forms.PasswordInput, "Contraseña anterior"))
 
 
 class VerificationForm(forms.Form):
     validation_code = forms.CharField(
-        max_length=6, 
-        required=True,
-        widget= forms.TextInput(
-            attrs={'class': 'form-register__input', 'placeholder': 'Código Verificación'}
-        )
+        min_length=6, max_length=6, widget=widget(forms.TextInput, "Código de verificación"),
     )
-
-    # Reescribimos la funcion __init__ para pasarle el pk al formulario desde el view
-    def __init__(self, pk, *args, **kwargs):
-        self.id_user = pk
-        super(VerificationForm, self).__init__(*args, **kwargs)
-
-    def clean(self):
-        codigo = self.cleaned_data['validation_code']
-
-        if len(codigo) == 6:
-            # verificamos si el codigo y el id del usuario son validos:
-            activo = User.objects.cod_validation(
-                self.id_user,
-                codigo
-            )
-            if not activo:
-                raise forms.ValidationError('El codigo es incorrecto')
-        else:
-            raise forms.ValidationError('El codigo es incorrecto')
 
 
 class EmailPasswordForm(forms.Form):
-    email = forms.CharField( 
-        required=True,
-        widget= forms.EmailInput(
-            attrs={'class': 'form-register__input', 'placeholder': 'Correo Electrónico'}
-        )
-    )
-
-    def clean(self):
-        email = self.cleaned_data['email']
-        print("Esto es lo que me recupera el self.cleaned_data['email'] en forms.py: ", email)
-        user = User.objects.email_exists(email)
-
-        if not user:
-            raise forms.ValidationError('Ningún usuario está ligado a este correo.')
+    email = forms.EmailField(max_length=60, widget=widget(forms.EmailInput, "Correo electrónico"))
+    captcha = ReCaptchaField(widget=ReCaptchaV3(action="recover"))
 
 
-class ChangePasswordForm(forms.Form):
-    validation_code = forms.CharField(
-        max_length=6, 
-        required=True,
-        widget= forms.TextInput(
-            attrs={'class': 'form-register__input', 'placeholder': 'Código Verificación'}
-        )
-    )
-    password1 = forms.CharField( 
-        required=True,
-        widget= forms.PasswordInput(
-            attrs={'class': 'form-register__input', 'placeholder': 'Contraseña nueva'}
-        )
-    )
-    password2 = forms.CharField( 
-        required=True,
-        widget= forms.PasswordInput(
-            attrs={'class': 'form-register__input', 'placeholder': 'Repetir nueva contraseña'}
-        )
-    )
-
-    # Reescribimos la funcion __init__ para pasarle el pk al formulario desde el view
-    def __init__(self, pk, *args, **kwargs):
-        self.id_user = pk
-        super(ChangePasswordForm, self).__init__(*args, **kwargs)
-
-    def clean(self):
-
-        codigo = self.cleaned_data['validation_code']
-
-        if len(codigo) == 6:
-            # verificamos si el codigo y el id del usuario son validos:
-            activo = User.objects.cod_validation(
-                self.id_user,
-                codigo
-            )
-            if not activo:
-                raise forms.ValidationError('El codigo es incorrecto')
-        else:
-            raise forms.ValidationError('El codigo es incorrecto')
-        
-        UserRegisterForm.validate_password(self)
+class ChangePasswordForm(NewPasswordForm, VerificationForm):
+    pass

@@ -82,7 +82,10 @@
                 {% if user.subscriber and user.due_payments %}
                     {% for account in accounts %}
                     {% if account.reconnect %}
-                    <a class="btn-reconnect" href="{% url 'vps_app:reconnect_account_mt5' %}">Reconectar</a>
+                    <form method="post" action="{% url 'vps_app:reconnect_account_mt5_by_id' account.pk %}">
+                        {% csrf_token %}
+                        <button class="btn-reconnect" type="submit">Reconectar</button>
+                    </form>
                     {% endif %}
                     {% endfor %}
                 {% endif %}
@@ -142,7 +145,6 @@
                 <img src="{% static 'img/server-solid.svg' %}" alt="icono-user">
                 {{ form_mt5.server }}
             </label>
-            {{ form_mt5.id_user }}
             <p>Por favor, asegúrese de colocar correctamente los datos de su cuenta de metatrader 5.<br>
                 La conexión puede demorar unos minutos.<br>
             </p>

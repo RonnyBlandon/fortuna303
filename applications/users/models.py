@@ -20,8 +20,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     level = models.ForeignKey(Level, on_delete=models.CASCADE)
     subscriber = models.BooleanField('Suscriptor')
     due_payments = models.BooleanField('¿Tiene pagos vencidos?')
-    id_customer_stripe = models.CharField('ID customer stripe', max_length=25, blank=True, null=True)
-    validation_code = models.CharField(max_length=6)
+    id_customer_stripe = models.CharField('ID customer stripe', max_length=255, blank=True, null=True)
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=False)
 
@@ -30,7 +29,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     
     USERNAME_FIELD = 'email'
 
-    REQUIRED_FIELDS = ['name', 'last_name']
+    REQUIRED_FIELDS = ['name', 'last_name', 'level']
 
     objects = UserManager()
 
@@ -117,3 +116,16 @@ class User(AbstractBaseUser, PermissionsMixin):
                 'needs_renewal': last_payment.status == 'Pagar'
             }
         return None
+
+
+class VerificationCode(models.Model):
+    class Purpose(models.TextChoices):
+        ACTIVATION = "activation", "Activación"
+        RESET = "reset", "Recuperación"
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    purpose = models.CharField(max_length=10, choices=Purpose)
+    request_id = models.UUIDField()
+    digest = models.CharField(max_length=64)
+    issued_at = models.DateTimeField()
+    failures = models.PositiveSmallIntegerField(default=0)

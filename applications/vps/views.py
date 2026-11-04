@@ -1,23 +1,26 @@
 from datetime import date, timedelta
-import asyncio
 from django.views.generic import View, TemplateView, DeleteView, FormView
 # importar formularios
 from .forms import CreateAccountMt5Form
 #
 from django.http import JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.urls import reverse_lazy, reverse
-from django.http import HttpResponseRedirect
+from django.urls import reverse_lazy
+from django.db import connection, transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect
+from django.utils.decorators import method_decorator
+from django.views.decorators.debug import sensitive_post_parameters
 from django.core.paginator import Paginator
 from django.contrib import messages
 #  importar modelos
-from applications.vps.models import AccountMt5, AccountManagement, AccountOperation
-from applications.users.models import User, Level
+from applications.vps.models import ARCHIVED, AccountMt5, AccountManagement, AccountOperation
+from applications.users.models import User
 from applications.payments.models import VpsPayment, TraderPayment
 # imortar funciones
 from .functions import trading_history, active_buttons_time
-from .metaapi import create_server_mt5, configure_copyfactory, delete_server_mt5, reconnect_mt5_account
-from applications.users.function import notification_admin_by_mail, create_mail
+from .metaapi import archive_mt5_account, provision_mt5, reconnect_mt5_account
+from applications.users.function import notification_admin_by_mail, create_mail, send_notice
 
 # Create your views here.
 
@@ -79,13 +82,12 @@ class PanelUserView(LoginRequiredMixin, TemplateView):
             context['operations'] = paginator2.get_page(page2)
             context['operations_pages'] = paginator2.num_pages
 
-        # Paginando los registros de la tabla de historial de operaciones de la cuenta mt5 del usuario
-        if context['accounts'].exists():
-            list_operations = AccountOperation.objects.get_account_operations(context['accounts'][0].id)
-            paginator3 = Paginator(list_operations, 10)
-            page3 = self.request.GET.get('page3')
-            context['operations2'] = paginator3.get_page(page3)
-            context['operations2_pages'] = paginator3.num_pages
+        operations = AccountOperation.objects.filter(
+            id_account_mt5__id_user_id=id_user,
+        ).order_by("-id")
+        paginator3 = Paginator(operations, 10)
+        context["operations2"] = paginator3.get_page(self.request.GET.get("page3"))
+        context["operations2_pages"] = paginator3.num_pages
 
         # Agregamos un range para que se muestre una cantidad especifica de botones en el paginador en html.
         context['range'] = range(1, 9)
@@ -126,130 +128,128 @@ class AdditionalPlansView(LoginRequiredMixin, TemplateView):
     login_url = reverse_lazy('users_app:user_login')
 
 
+
+PANEL_URL = reverse_lazy("vps_app:panel_user")
+LOGIN_URL = reverse_lazy("users_app:user_login")
+
+
+def lock_active_user(request):
+    return get_object_or_404(User.objects.select_for_update(), pk=request.user.pk, is_active=True)
+
+
+@method_decorator(sensitive_post_parameters(), name="dispatch")
 class CreateAccounMt5View(LoginRequiredMixin, FormView):
     form_class = CreateAccountMt5Form
-    success_url = reverse_lazy('vps_app:panel_user')
+    success_url = PANEL_URL
+    login_url = LOGIN_URL
+    http_method_names = ["post", "options"]
 
+    def form_invalid(self, form):
+        messages.error(self.request, "Revise los datos de la cuenta MT5.")
+        return redirect(PANEL_URL)
+
+    @transaction.atomic
     def form_valid(self, form):
-        # Tomamos los datos necesarios para la creación y conexión de la cuenta mt5 en metaapi
-        id_user = self.request.user
-        name = self.request.user.name
-        last_name = self.request.user.last_name
-        login = form.cleaned_data['login']
-        password = form.cleaned_data['password']
-        server = form.cleaned_data['server']
-        reconnect = False
-        full_name = name + ' ' + last_name
-        id_level = self.request.user.level
-        level = Level.objects.get(id=id_level.id)
-        # creamos el servidor y suscribimos la nueva cuenta en MetaApi
-        account = asyncio.run(create_server_mt5(full_name, login, password, server, level, self.request))
-        # Guardar en la base de datos local luego de confirmar la creacion y suscripcion de la nueva cuenta.
-        if account:
-            suscriber = asyncio.run(configure_copyfactory(account['id']))
-            # Verificamos si se conecto con exito como suscritor de la cuenta madre en metaapi.
-            if suscriber.status_code == 204:
-                status = '1'
-                AccountMt5.objects.create_account_mt5(
-                    login,
-                    password,
-                    server,
-                    account['id'],
-                    status,
-                    reconnect,
-                    id_user
-                )
-            messages.add_message(request=self.request, level=messages.SUCCESS, message='La cuenta ha sido creada y conectada con éxito.')
-        else:
-            messages.add_message(request=self.request, level=messages.ERROR, message='La cuenta no se pudo crear.')
-            HttpResponseRedirect(
-                reverse('vps_app:panel_user')
-            )
+        user = lock_active_user(self.request)
+        if not user.subscriber or user.due_payments or AccountMt5.objects.get_account_mt5(user.pk).exists():
+            messages.error(self.request, "No puede agregar una cuenta MT5 en este momento.")
+            return redirect(PANEL_URL)
 
-        return super(CreateAccounMt5View, self).form_valid(form)
+        data = form.cleaned_data
+        # Serialize new claims for the same trading login across different owners.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                [f'fortuna303.mt5.login:{data["login"]}'],
+            )
+        if AccountMt5.objects.filter(
+            login__regex=f'^0*{data["login"]}$', server__iexact=data["server"],
+        ).exclude(status=ARCHIVED).exists():
+            messages.error(self.request, "No se pudo agregar la cuenta MT5.")
+            return redirect(PANEL_URL)
+
+        remote_id = provision_mt5(user, data["login"], data["password"], data["server"], self.request)
+        if remote_id:
+            AccountMt5.objects.create_account_mt5(
+                data["login"], data["password"], data["server"], remote_id, "1", False, user,
+            )
+            messages.success(self.request, "La cuenta ha sido creada y conectada con éxito.")
+        else:
+            messages.error(self.request, "La cuenta no se pudo crear.")
+        return super().form_valid(form)
 
 
 class DeleteAccountMt5View(LoginRequiredMixin, DeleteView):
-    template_name = 'vps/delete-account-mt5.html'
+    template_name = "vps/delete-account-mt5.html"
     model = AccountMt5
-    success_url = reverse_lazy('vps_app:panel_user')
-    
+    success_url = PANEL_URL
+    login_url = LOGIN_URL
+    http_method_names = ["get", "head", "post", "options"]
+
+    def get_queryset(self):
+        return AccountMt5.objects.get_account_mt5(self.request.user.pk)
+
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        accounts_mt5 = AccountMt5.objects.get_account_mt5(self.request.user.id)
-        account_mt5 = accounts_mt5[0]
-        id_client_metaapi = account_mt5.id_client_metaapi
-
-        try:
-            asyncio.run(delete_server_mt5(id_client_metaapi))
-        except:
-            print(f"La cuenta con el id_client_metaapi {id_client_metaapi} no fue encontrada o no existe.")
-
-        messages.add_message(request=self.request, level=messages.SUCCESS, message='La cuenta se ha eliminado con éxito.')
-
-        return super(DeleteAccountMt5View, self).post(request, *args, **kwargs)
+        user = lock_active_user(request)
+        account = self.get_object(self.get_queryset().select_for_update())
+        if not user.subscriber or user.due_payments or not active_buttons_time():
+            messages.error(request, "No puede eliminar la cuenta MT5 en este momento.")
+        elif archive_mt5_account(account, user):
+            messages.success(request, "La cuenta se ha desvinculado con éxito.")
+        else:
+            messages.error(request, "No se pudo confirmar la desvinculación de la cuenta MT5.")
+        return redirect(PANEL_URL)
 
 
 class ReconnectMt5Account(LoginRequiredMixin, View):
+    login_url = LOGIN_URL
 
-    def get(self, request, *args, **kwargs):
-        # Obtenemos el level del usuario
-        level = self.request.user.level
-        # Verificamos que la cuenta tenga habilitada la reconexón.
-        accounts_mt5 = AccountMt5.objects.get_account_mt5(request.user.id)
-        if accounts_mt5:
-            account_mt5 = accounts_mt5[0]
-            if account_mt5.reconnect:
-                # Reconectamos la cuenta mt5 a metaapi
-                reconnect_mt5_account(self.request.user.id, level, self.request)
-        
-        # Redirigimos a la misma pagina de perfil de usuario
-        return HttpResponseRedirect(
-            reverse('vps_app:panel_user')
-        )
-        
+    @transaction.atomic
+    def post(self, request, pk=None):
+        user = lock_active_user(request)
+        accounts = AccountMt5.objects.get_account_mt5(user.pk).select_for_update()
+        if pk is None:
+            eligible = list(accounts.filter(status="0", reconnect=True)[:2])
+            if len(eligible) != 1:
+                raise Http404
+            account, = eligible
+        else:
+            account = get_object_or_404(accounts, pk=pk)
+
+        if reconnect_mt5_account(account, user, request):
+            messages.success(request, "La cuenta se ha reconectado con éxito.")
+        else:
+            messages.error(request, "No se pudo reconectar la cuenta MT5.")
+        return redirect(PANEL_URL)
+
 
 class ConfirmationUnsubscribeView(LoginRequiredMixin, TemplateView):
-    template_name = 'vps/confirmation-unsubscribe.html'
+    template_name = "vps/confirmation-unsubscribe.html"
+    login_url = LOGIN_URL
 
 
 class UnsubscriberView(LoginRequiredMixin, View):
+    login_url = LOGIN_URL
 
-    def get(self, request, *args, **kwargs):
-        # actualizamos el campo subscriber del usuario a False
-        user = User.objects.filter(id=request.user.id)
-        user.update(subscriber=False)
+    def post(self, request):
+        with transaction.atomic():
+            user = lock_active_user(request)
+            if not user.subscriber:
+                return redirect(PANEL_URL)
 
-        # Borramos la cuenta en metaapi 
-        accounts_mt5 = AccountMt5.objects.get_account_mt5(request.user.id)
-        if accounts_mt5:
-            account_mt5 = accounts_mt5[0]
-            id_client_metaapi = account_mt5.id_client_metaapi
+            accounts = AccountMt5.objects.get_account_mt5(user.pk).select_for_update()
+            for account in accounts:
+                if not archive_mt5_account(account, user):
+                    messages.error(request, "No se pudo completar la baja. Puede volver a intentarlo.")
+                    return redirect(PANEL_URL)
 
-            try:
-                asyncio.run(delete_server_mt5(id_client_metaapi))
-            except Exception as err:
-                print(f"La cuenta con el id_client_metaapi {id_client_metaapi} no fue encontrada o no existe.")
+            user.subscriber = False
+            user.save(update_fields=["subscriber"])
+            VpsPayment.objects.vps_payments_by_status("Pagar", user.pk).update(status="Cancelado")
 
-            # Borramos la cuenta mt5 en la base de datos local
-            account_mt5.delete()
-
-        # Actualizamos los pagos que estan en estado de "Pagar" a Cancelado
-        vps_payments = VpsPayment.objects.vps_payments_by_status('Pagar', request.user.id)
-
-        if vps_payments:
-            vps_payments.update(status="Cancelado")
-            
-        messages.add_message(request=self.request, level=messages.SUCCESS, message='Se ha dado de baja con éxito.')
-        
-        # Enviamos el codigo de verificar cuenta al email del usuario
-        mail = create_mail(user[0].email, "SE HA DADO DE BAJA DE VPS+COPYTRADING", "vps/notify-unsubscribe.html", {})
-        mail.send(fail_silently=False)
-        # Enviamos un correo notificando al email del administrador que se ha creado una cuenta de usuario.
-        affair_admin = "UN USUARIO SE DIO DE BAJA"
-        message_admin = f"Un usuario se dio de baja de VPS+COPYTRADING. \n\n ID: {user[0].id} \n Name: {user[0].name} {user[0].last_name} \n Email: {user[0].email}"
-        notification_admin_by_mail(affair_admin, message_admin)
-
-        # Redirigimos a la misma pagina de perfil de usuario
-        return HttpResponseRedirect(
-            reverse('vps_app:panel_user')
-        )
+        messages.success(request, "Se ha dado de baja con éxito.")
+        mail = create_mail(user.email, "SE HA DADO DE BAJA DE VPS+COPYTRADING", "vps/notify-unsubscribe.html", {})
+        send_notice(mail.send)
+        send_notice(notification_admin_by_mail, "UN USUARIO SE DIO DE BAJA", f"ID de usuario: {user.pk}")
+        return redirect(PANEL_URL)

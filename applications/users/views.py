@@ -1,212 +1,202 @@
-from django.core.mail import send_mail
-# importamos las vistas genericas
+from django.contrib import messages
+from django.contrib.auth import login, logout
+from django.contrib.auth.hashers import check_password
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import IntegrityError, transaction
+from django.shortcuts import redirect
+from django.urls import reverse, reverse_lazy
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic import View
 from django.views.generic.edit import FormView
-# importamos las librerias de redireccion de urls
-from django.urls import reverse_lazy, reverse
-from django.http import HttpResponseRedirect
-# importamos las librerias de autenticacion de django
-from django.contrib.auth import authenticate, login, logout
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib import messages
-# importamos los forms
+
+from .codes import ACTIVATE, RESET, issue_code, verify_code
 from .forms import (
-    UserRegisterForm, UserLoginForm, UpdatePasswordForm, VerificationForm, 
-    EmailPasswordForm, ChangePasswordForm
+    ChangePasswordForm, EmailPasswordForm, UpdatePasswordForm, UserLoginForm,
+    UserRegisterForm, VerificationForm, validate_new_password,
 )
-# importamos los modelos
-from .models import User, Level
-# imporatmos function.py
-from .function import code_generator, notification_admin_by_mail, create_mail
+from .function import create_mail, notification_admin_by_mail, send_notice
+from .models import Level, User, VerificationCode
 
 
-class UserRegisterView(FormView):
-    template_name = 'users/register.html'
+RESET_SESSION = "fortuna_password_reset"
+LOGIN_URL = reverse_lazy("users_app:user_login")
+INVALID_CODE = "El código no es válido o ha caducado. Solicite uno nuevo."
+
+
+def notify_admin(subject, user):
+    send_notice(notification_admin_by_mail, subject, f"ID de usuario: {user.pk}")
+
+
+def send_code(user, purpose, code):
+    if purpose == ACTIVATE:
+        subject = "CÓDIGO DE VERIFICACIÓN"
+        context = {
+            "message_context": "Necesitas este código para verificar el correo electrónico.",
+            "activation_path": reverse("users_app:user_verification", kwargs={"pk": user.pk}),
+        }
+    else:
+        subject = "RECUPERACIÓN DE CUENTA"
+        context = {"message_context": "Necesitas este código para cambiar la contraseña."}
+    mail = create_mail(user.email, subject, "users/send-verification.html", {
+        **context, "validation_code": code,
+    })
+    send_notice(mail.send)
+
+
+@method_decorator([sensitive_post_parameters(), never_cache], name="dispatch")
+class AccountFormView(FormView):
+    success_url = LOGIN_URL
+
+
+class UserRegisterView(AccountFormView):
+    template_name = "users/register.html"
     form_class = UserRegisterForm
-    success_url = reverse_lazy('users_app:user_login')
 
     def form_valid(self, form):
-        # Generamos el codigo de verificacion de correo al usuario recien registrado
-        codigo = code_generator()
-        # este get devuelve una tupla de instancias
-        level = Level.objects.get(account_level='0'), # Siempre iniciaran como nivel 0
-        
-        name = form.cleaned_data['name']
-        last_name = form.cleaned_data['last_name']
-        email = form.cleaned_data['email']
-        user = User.objects.create_user(
-            name,
-            last_name,
-            email,
-            level[0],
-            form.cleaned_data['password1'],
-            validation_code=codigo
-        )
+        data = form.cleaned_data
+        try:
+            with transaction.atomic():
+                user = User.objects.create_user(
+                    data["name"], data["last_name"], data["email"],
+                    Level.objects.get(account_level="0"), data["password1"],
+                )
+                code, _ = issue_code(user, ACTIVATE)
+        except IntegrityError:
+            if not User.objects.filter(email=data["email"]).exists():
+                raise
+            form.add_error("email", "Ya existe una cuenta con este correo electrónico.")
+            return self.form_invalid(form)
 
-        # Enviamos el codigo de verificar cuenta al email del usuario
-        mail = create_mail(user.email, "CÓDIGO DE VERIFICACIÓN", "users/send-verification.html", {"validation_code": codigo, "message_context": "Necesitas este código para verificar el correo electrónico."})
-        mail.send(fail_silently=False)
-        # Enviamos un correo notificando al email del administrador que se ha creado una cuenta de usuario.
-        affair_admin = "NUEVA CUENTA DE USUARIO."
-        message_admin = f"Se ha creado una nueva cuenta de usuario sin verificar. \n\n ID: {user.id} \n Name: {name} {last_name} \n Email: {email}"
-        notification_admin_by_mail(affair_admin, message_admin)
-
-        # Redirigimos a pantalla de verificacion al usuario
-        return HttpResponseRedirect(
-            reverse('users_app:user_verification', kwargs={'pk': user.id})
-        )
+        send_code(user, ACTIVATE, code)
+        notify_admin("NUEVA CUENTA DE USUARIO", user)
+        return redirect("users_app:user_verification", pk=user.pk)
 
 
-class UserLoginView(FormView):
-    template_name = 'users/login.html'
+class UserLoginView(AccountFormView):
+    template_name = "users/login.html"
     form_class = UserLoginForm
-    success_url = reverse_lazy('vps_app:panel_user')
+    success_url = reverse_lazy("vps_app:panel_user")
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "request": self.request}
 
     def form_valid(self, form):
-        user = authenticate(
-            email=form.cleaned_data['email'],
-            password=form.cleaned_data['password']
-        )
-        login(self.request, user)
-
-        return super(UserLoginView, self).form_valid(form)
+        login(self.request, form.user)
+        return super().form_valid(form)
 
 
 class LogoutView(View):
-
-    def get(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
         logout(request)
-        return HttpResponseRedirect(
-            reverse('users_app:user_login')
-        )
+        return redirect(LOGIN_URL)
 
-# esta vista es para cambiar la contraseña de los usuarios logueados
-class UpdatePasswordView(LoginRequiredMixin, FormView):
-    template_name = 'users/update-password.html'
+
+class UpdatePasswordView(LoginRequiredMixin, AccountFormView):
+    template_name = "users/update-password.html"
     form_class = UpdatePasswordForm
-    success_url = reverse_lazy('users_app:user_login')
-    login_url = reverse_lazy('users_app:user_login')
+    login_url = LOGIN_URL
 
     def get_form_kwargs(self):
-        kwargs = super(UpdatePasswordView, self).get_form_kwargs()
-        kwargs.update({
-            'email': self.request.user.email
-        })
-        return kwargs
+        return {**super().get_form_kwargs(), "user": self.request.user}
 
     def form_valid(self, form):
-
-        usuario = self.request.user
-        user = authenticate(
-            email=usuario.email,
-            password=form.cleaned_data['password3']
-        )
-
-        if user:
-            new_password = form.cleaned_data['password1']
-            usuario.set_password(new_password)
-            usuario.save()
-
-        messages.add_message(request=self.request, level=messages.SUCCESS, message='Se ha cambiado la contraseña, inicie sesión.')
-
-        # Enviamos un correo notificando al email del administrador que se ha creado una cuenta de usuario.
-        affair_admin = "USUARIO HA CAMBIADO SU CONTRASEÑA."
-        message_admin = f"Un usuario ha cambiado su contraseña. \n\n ID: {user.id} \n Name: {user.name} {user.last_name} \n Email: {user.email}"
-        notification_admin_by_mail(affair_admin, message_admin)
+        with transaction.atomic():
+            user = User.objects.select_for_update().filter(pk=self.request.user.pk, is_active=True).first()
+            if user is None or not check_password(form.cleaned_data["password3"], user.password):
+                form.add_error("password3", "La contraseña anterior no es correcta.")
+                return self.form_invalid(form)
+            user.set_password(form.cleaned_data["password1"])
+            user.save(update_fields=["password"])
+            VerificationCode.objects.filter(user=user, purpose=RESET).delete()
 
         logout(self.request)
+        messages.success(self.request, "Se ha cambiado la contraseña, inicie sesión.")
+        notify_admin("USUARIO HA CAMBIADO SU CONTRASEÑA", user)
+        return super().form_valid(form)
 
-        return super(UpdatePasswordView, self).form_valid(form)
 
-
-class CodeVerificationView(FormView):
-    template_name = 'users/code-verification.html'
+class CodeVerificationView(AccountFormView):
+    template_name = "users/code-verification.html"
     form_class = VerificationForm
-    success_url = reverse_lazy('users_app:user_login')
-
-    # Reescribimos esta funcion para pasarle el pk al Formulario desde la View
-    def get_form_kwargs(self):
-        kwargs = super(CodeVerificationView, self).get_form_kwargs()
-        kwargs.update({
-            'pk': self.kwargs['pk']
-        })
-        return kwargs
 
     def form_valid(self, form):
+        with transaction.atomic():
+            user = User.objects.select_for_update().filter(pk=self.kwargs["pk"]).first()
+            challenge = verify_code(user, ACTIVATE, form.cleaned_data["validation_code"])
+            if challenge is None:
+                form.add_error("validation_code", INVALID_CODE)
+                return self.form_invalid(form)
+            user.is_active = True
+            user.save(update_fields=["is_active"])
+            challenge.delete()
 
-        user = User.objects.filter(
-            id=self.kwargs['pk']
-        )
-        user.update(is_active=True)
-        messages.add_message(request=self.request, level=messages.SUCCESS, message='Se ha verificado el correo electrónico, ya puede iniciar sesión.')
-
-        # Enviamos un correo notificando al email del administrador que se ha verificado una cuenta de usuario.
-        affair_admin = "SE HA VERIFICADO UNA CUENTA DE USUARIO"
-        message_admin = f"Se verifico la cuenta del usuario. \n\n ID: {user[0].id} \n Name: {user[0].name} {user[0].last_name} \n Email: {user[0].email}"
-        notification_admin_by_mail(affair_admin, message_admin)
-
-        return super(CodeVerificationView, self).form_valid(form)
+        messages.success(self.request, "Se ha verificado el correo electrónico, ya puede iniciar sesión.")
+        notify_admin("SE HA VERIFICADO UNA CUENTA DE USUARIO", user)
+        return super().form_valid(form)
 
 
-class RecoverAccountView(FormView):
-    template_name = 'users/forgot-password.html'
+class RecoverAccountView(AccountFormView):
+    template_name = "users/forgot-password.html"
     form_class = EmailPasswordForm
-    success_url = reverse_lazy('users_app:user_change_password')
-
-    def get_queryset(self):
-        queryset = super(RecoverAccountView, self).get_queryset()
-        queryset = queryset.id
-        return queryset
+    success_url = reverse_lazy("users_app:user_change_password")
 
     def form_valid(self, form):
-        # Generamos el codigo de verificacion al correo del usuario que olvido su contraseña
-        codigo = code_generator()
+        email = form.cleaned_data["email"]
+        issued = None
+        session = None
+        with transaction.atomic():
+            users = User.objects.select_for_update()
+            user = users.filter(email=email).first() or users.filter(email=email.lower()).first()
+            if user is not None:
+                current = VerificationCode.objects.filter(user=user).first()
+                purpose = RESET if user.is_active else ACTIVATE
+                eligible = user.has_usable_password() and (
+                    user.is_active or (current is not None and current.purpose == ACTIVATE)
+                )
+                if eligible:
+                    issued = issue_code(user, purpose, current)
+                    previous = self.request.session.get(RESET_SESSION)
+                    if purpose == RESET:
+                        if issued:
+                            session = [user.pk, issued[1]]
+                        elif previous == [user.pk, str(current.request_id)]:
+                            session = previous
 
-        # El metodo form.cleaned_data no recibe el dato por lo que usamos el self.request.POST.get
-        email = form.cleaned_data['email']
-
-        # Actualizamos el nuevo codigo al usuario en la base de datos
-        user = User.objects.filter(email=email)
-        user.update(validation_code=codigo)
-        id_user = user[0].id # obtenemos el id del usuario
-
-        # Enviamos el codigo de verificación para cambiar contraseña al usuario
-        mail = create_mail(user[0].email, "RECUPERACIÓN DE CUENTA", "users/send-verification.html", {"validation_code": codigo, "message_context": "Necesitas este código para cambiar la contraseña."})
-        mail.send(fail_silently=False)
-
-        # Redirigimos a pantalla de verificacion al usuario para cambiar contraseña
-        return HttpResponseRedirect(
-            reverse('users_app:user_change_password', kwargs={'pk': id_user})
-        )
+        self.request.session[RESET_SESSION] = session
+        if issued:
+            send_code(user, purpose, issued[0])
+        return super().form_valid(form)
 
 
-# esta vista es para cambiar la contraseña de los usuarios que no estan logueados
-class ChangePasswordView(FormView):
-    template_name = 'users/change-password.html'
+class ChangePasswordView(AccountFormView):
+    template_name = "users/change-password.html"
     form_class = ChangePasswordForm
-    success_url = reverse_lazy('users_app:user_login')
 
-    # Reescribimos esta funcion para pasarle el pk al Formulario desde la View
     def get_form_kwargs(self):
-        kwargs = super(ChangePasswordView, self).get_form_kwargs()
-        kwargs.update({
-            'pk': self.kwargs['pk']
-        })
-        return kwargs
+        return {**super().get_form_kwargs(), "user": None}
 
     def form_valid(self, form):
-        
-        user = User.objects.filter(validation_code=form.cleaned_data['validation_code'])
-        user = user.get()
-        new_password = self.request.POST.get('password2')
-        user.set_password(new_password)
-        user.save()
-        messages.add_message(request=self.request, level=messages.SUCCESS, message='Se ha cambiado la contraseña, inicie sesión.')
+        target = self.request.session.get(RESET_SESSION)
+        with transaction.atomic():
+            user = None
+            if target and self.kwargs.get("pk", target[0]) == target[0]:
+                user = User.objects.select_for_update().filter(pk=target[0]).first()
+            challenge = verify_code(
+                user, RESET, form.cleaned_data["validation_code"], target[1] if target else None,
+            )
+            if challenge is None:
+                form.add_error("validation_code", INVALID_CODE)
+                return self.form_invalid(form)
+            validate_new_password(form, user)
+            if form.errors:
+                return self.form_invalid(form)
+            user.set_password(form.cleaned_data["password1"])
+            user.save(update_fields=["password"])
+            challenge.delete()
 
-        # Enviamos un correo notificando al email del administrador que se ha creado una cuenta de usuario.
-        affair_admin = "USUARIO HA CAMBIADO SU CONTRASEÑA."
-        message_admin = f"Un usuario ha cambiado su contraseña. \n\n ID: {user.id} \n Name: {user.name} {user.last_name} \n Email: {user.email}"
-        notification_admin_by_mail(affair_admin, message_admin)
-
-        return super(ChangePasswordView, self).form_valid(form)
-        
+        self.request.session.pop(RESET_SESSION, None)
+        messages.success(self.request, "Se ha cambiado la contraseña, inicie sesión.")
+        notify_admin("USUARIO HA CAMBIADO SU CONTRASEÑA", user)
+        return super().form_valid(form)

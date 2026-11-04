@@ -1,9 +1,8 @@
 import asyncio
-import MetaTrader5 as mt5
 from metaapi_cloud_sdk import MetaApi
 from datetime import datetime, timedelta, date
 import json
-import psycopg2
+import psycopg
 
 # Funcion para extraer los datos importantes y privados del sistema
 with open(r"C:\projects_django\fortuna\secret.json") as f:
@@ -23,7 +22,7 @@ def get_secret(secret_name, secrets=secret):
 def get_accounts_mt5_database():
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret(
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret(
             "DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 
@@ -249,7 +248,7 @@ async def list_orders_deals(account_id: str, id_account_mt5: int, history_days: 
 def corroborate_management_week(id_user, current_balance, net_profit):
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret(
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret(
             "DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 

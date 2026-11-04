@@ -1,4 +1,4 @@
-import psycopg2
+import psycopg
 from datetime import datetime, date, timedelta
 from calendar import monthrange, isleap
 from dateutil.relativedelta import relativedelta
@@ -12,7 +12,7 @@ import smtplib
 def get_users_database():
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret(
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret(
             "DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 
@@ -35,7 +35,7 @@ def get_users_database():
 def get_vps_payment_database(id_user: int):
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret(
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret(
             "DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 
@@ -57,7 +57,7 @@ def get_vps_payment_database(id_user: int):
 def get_trader_payment_database(id_user: int):
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret(
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret(
             "DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 
@@ -82,7 +82,7 @@ def get_trader_payment_database(id_user: int):
 def get_management_database(id_user: int):
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret(
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret(
             "DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 
@@ -106,7 +106,7 @@ def get_management_database(id_user: int):
 def get_mt5_without_paying_vps():
     # Conectamos a la base de datos
     try:
-        connection = psycopg2.connect(database=get_secret("DB_NAME"), user=get_secret("USER"),password=get_secret("PASSWORD"))
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret("DB_NAME"), user=get_secret("USER"),password=get_secret("PASSWORD"))
         cursor = connection.cursor()
 
     except Exception as err:
@@ -394,7 +394,7 @@ async def disable_mt5_without_paying_vps():
 
 def get_forex_subscribers_database():
     try:
-        connection = psycopg2.connect(database=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
     except Exception as err:
         print("Error en la conexion de la base de datos: ", err)
@@ -417,7 +417,7 @@ def get_forex_subscribers_database():
 
 def get_stock_subscribers_database():
     try:
-        connection = psycopg2.connect(database=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
     except Exception as err:
         print("Error en la conexion de la base de datos: ", err)
@@ -440,7 +440,7 @@ def get_stock_subscribers_database():
 
 def get_forex_payment_database(id_user: int):
     try:
-        connection = psycopg2.connect(database=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
     except Exception as err:
         print("Error en la conexion de la base de datos: ", err)
@@ -461,7 +461,7 @@ def get_forex_payment_database(id_user: int):
 
 def get_stock_payment_database(id_user: int):
     try:
-        connection = psycopg2.connect(database=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
+        connection = psycopg.connect(cursor_factory=psycopg.ClientCursor, dbname=get_secret("DB_NAME"), user=get_secret("USER"), password=get_secret("PASSWORD"))
         cursor = connection.cursor()
     except Exception as err:
         print("Error en la conexion de la base de datos: ", err)

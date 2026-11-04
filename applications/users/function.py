@@ -1,13 +1,20 @@
 """Funciones extras de python para la aplicacion users."""
-import random
-import string
+import logging
+from smtplib import SMTPException
+
 from django.core.mail import EmailMultiAlternatives, send_mail
 from django.template.loader import get_template
-from django import forms
-from fortuna_303.settings.base import get_secret
+from fortuna_303.settings.secrets import get_secret
 
-def code_generator(size=6, chars=string.ascii_uppercase + string.digits):
-    return ''.join(random.choice(chars) for _ in range(size))
+
+logger = logging.getLogger(__name__)
+
+
+def send_notice(send, *args):
+    try:
+        send(*args)
+    except (SMTPException, OSError):
+        logger.warning("No se pudo enviar un correo de seguridad de Fortuna303.")
 
 
 def notification_admin_by_mail(affair: str, message: str):

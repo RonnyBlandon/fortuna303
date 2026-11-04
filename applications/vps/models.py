@@ -4,13 +4,14 @@ from applications.users.models import User
 from .managers import AccountMt5Manager, AccountManagementManager, AccountOperationManager
 # Create your models here.
 
-Status = (('0', 'Desconectado'), ('1', 'Conectado'), ('2', 'Error'))
+ARCHIVED = "3"
+Status = (('0', 'Desconectado'), ('1', 'Conectado'), ('2', 'Error'), (ARCHIVED, 'Archivado'))
 
 # Create your models here.
 
 class AccountMt5(models.Model):
     login = models.CharField('Usuario', max_length=20)
-    password = models.CharField('Password', max_length=128)
+    password = models.CharField('Password', max_length=800)
     server = models.CharField('Servidor', max_length=30)
     id_client_metaapi = models.CharField('ID de cuenta MetaApi', max_length=50)
     status = models.CharField('Estado', max_length=1, choices=Status)

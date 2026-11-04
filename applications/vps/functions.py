@@ -1,14 +1,18 @@
 """Funciones extras de python para la aplicacion payments."""
 from datetime import datetime, timedelta
-from cryptography.fernet import Fernet
-import MetaTrader5 as mt5
+import re
+
+from cryptography.fernet import Fernet, InvalidToken
+from django.views.decorators.debug import sensitive_variables
 import pandas as pd
 # functions own
-from fortuna_303.settings.base import get_secret
+from fortuna_303.settings.secrets import get_secret
 
 """ Funciones con la api de Metatrader 5 """
 
 def connect_terminal():
+    import MetaTrader5 as mt5
+
     # establecemos la conexión con el terminal MetaTrader 5
     if not mt5.initialize(path=get_secret("PATH_METATRADER_5")):
         print("initialize() failed, error code =", mt5.last_error())
@@ -16,6 +20,13 @@ def connect_terminal():
 
 
 def trading_history():
+    try:
+        import MetaTrader5 as mt5
+    except ModuleNotFoundError as error:
+        if error.name != "MetaTrader5":
+            raise
+        return None
+
     account = int(get_secret("ACCOUNT_MOTHER"))
     password = get_secret("ACCOUNT_MOTHER_PASSWORD")
     server = get_secret("ACCOUNT_MOTHER_SERVER")
@@ -88,6 +99,7 @@ def trading_history():
 """ Funciones generales de vps """
 
 # Funcion para encriptar los password de las cuentas mt5
+@sensitive_variables("password", "key")
 def encrypt_password(password):
 
     key = get_secret("KEY_TO_ENCRYPT_AND_DECRYPT")
@@ -98,12 +110,26 @@ def encrypt_password(password):
 
 
 # Funcion para desencriptar los password de las cuentas mt5
-def decrypt_password(password: bytes):
+@sensitive_variables("password", "key", "token", "literal")
+def decrypt_password(password: str | bytes):
+    # CharField stored the bytes returned by Fernet as b'...'.
+    if isinstance(password, bytes):
+        try:
+            password = password.decode("ascii")
+        except UnicodeDecodeError:
+            raise InvalidToken from None
+    if not isinstance(password, str) or len(password) > 800:
+        raise InvalidToken
+    literal = re.fullmatch(r"""b(['"])([A-Za-z0-9_-]+={0,2})\1""", password)
+    token = literal[2] if literal else password
+    if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", token):
+        raise InvalidToken
+
     key = get_secret("KEY_TO_ENCRYPT_AND_DECRYPT")
-    object_cifrado = Fernet(key)
-    decrypted_text_bytes = object_cifrado.decrypt(password)
-    decrypted_text = decrypted_text_bytes.decode()
-    return decrypted_text
+    try:
+        return Fernet(key).decrypt(token.encode("ascii")).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise InvalidToken from None
 
 
 #  Verificando la fecha y hora que deben estar habilitados los botones de agregar y borrar cuenta mt5

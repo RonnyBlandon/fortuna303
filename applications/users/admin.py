@@ -1,25 +1,59 @@
 from django.contrib import admin
-# Importando modelos
-from .models import User, Level
-# Register your models here.
+from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
+
+from .models import Level, User, VerificationCode
 
 
-class User_Admin(admin.ModelAdmin):
-    list_display = (
-        'id',
-        'Nombre_Completo',
-        'email',
-        'is_active',
-        'subscriber',
-        'due_payments',
+class FortunaUserCreationForm(AdminUserCreationForm):
+    class Meta(AdminUserCreationForm.Meta):
+        model = User
+        fields = ("email", "name", "last_name", "level")
+
+
+class FortunaUserChangeForm(UserChangeForm):
+    class Meta(UserChangeForm.Meta):
+        model = User
+        fields = "__all__"
+
+
+class SuperuserWriteMixin:
+    def has_add_permission(self, request):
+        return request.user.is_superuser and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(User)
+class FortunaUserAdmin(SuperuserWriteMixin, UserAdmin):
+    form = FortunaUserChangeForm
+    add_form = FortunaUserCreationForm
+    list_display = ("id", "get_full_name", "email", "is_active", "subscriber", "due_payments")
+    search_fields = ("name", "last_name", "email")
+    list_filter = ("is_active", "subscriber", "due_payments")
+    ordering = ("email",)
+    fieldsets = (
+        (None, {"fields": ("email", "password", "name", "last_name")}),
+        ("Servicio", {"fields": ("level", "subscriber", "due_payments", "id_customer_stripe")}),
+        ("Permisos", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
     )
-    # función para mostrar el nombre completo en una sola columna de la tabla users llamada full_name
-    def Nombre_Completo(self, obj):
-        return obj.name + ' ' + obj.last_name
+    add_fieldsets = (
+        (None, {"fields": ("email", "name", "last_name", "level", "usable_password", "password1", "password2")}),
+    )
 
-    # Agregamos un buscador por nombre , apellido y correo electronico
-    search_fields = ['name', 'last_name', 'email']
-    list_filter = ('is_active', 'subscriber', 'due_payments')
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.subscriber = False
+            obj.due_payments = False
+        super().save_model(request, obj, form, change)
+        if change and "is_active" in form.changed_data:
+            VerificationCode.objects.filter(user=obj).delete()
 
-admin.site.register(User, User_Admin)
-admin.site.register(Level)
+
+@admin.register(Level)
+class LevelAdmin(SuperuserWriteMixin, admin.ModelAdmin):
+    pass

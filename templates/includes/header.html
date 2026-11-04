@@ -28,7 +28,12 @@
             <li><a href="{% url 'vps_app:additional_plans' %}">Planes Adicionales</a></li>
             <li><a href="{% url 'payments_app:payments' %}">Pagos</a></li>
             <li><a href="{% url 'users_app:update_password' %}">Cambiar Contraseña</a></li>
-            <li><a href="{% url 'users_app:user_logout' %}">Cerrar Sesión</a></li>
+            <li>
+                <form method="post" action="{% url 'users_app:user_logout' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="menu__logout">Cerrar Sesión</button>
+                </form>
+            </li>
         </ul>
 
         <button class="menu__btn-profile">

@@ -11,6 +11,6 @@ import os
 
 from django.core.wsgi import get_wsgi_application
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'fortuna_303.settings')
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'fortuna_303.settings.development')
 
 application = get_wsgi_application()

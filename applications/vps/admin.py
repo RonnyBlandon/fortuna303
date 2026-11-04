@@ -4,9 +4,19 @@ from applications.vps.models import AccountMt5, AccountManagement, AccountOperat
 
 # Register your models here.
 class AccountMt5Admin(admin.ModelAdmin):
+    exclude = ("password",)
     list_display = ('login', 'server', 'status', 'id_user', 'reconnect')
     search_fields = ('login', 'server')
     list_filter = ('status', 'reconnect')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class AccountManagementAdmin(admin.ModelAdmin):

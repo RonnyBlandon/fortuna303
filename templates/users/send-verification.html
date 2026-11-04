@@ -47,6 +47,9 @@
         <p>{{ message_context }}</p>
         <h1>Código de verificación</h1>
         <h2>{{ validation_code }}</h2>
+        {% if activation_path %}
+        <p><a href="https://fortuna303.com{{ activation_path }}">Verificar correo electrónico</a></p>
+        {% endif %}
     </div>
 </body>
 

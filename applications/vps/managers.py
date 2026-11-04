@@ -9,7 +9,7 @@ class AccountMt5Manager(models.Manager):
 
       account = self.model(
          login=login,
-         password=encrypted,
+         password=encrypted.decode("ascii"),
          server=server,
          id_client_metaapi=id_client_metaapi,
          status=status,
@@ -25,8 +25,9 @@ class AccountMt5Manager(models.Manager):
       return account
 
    def get_account_mt5(self, id):
-      account = self.filter(id_user=id)
-      return account
+      from .models import ARCHIVED
+
+      return self.filter(id_user=id).exclude(status=ARCHIVED).order_by("pk")
 
 
 class AccountManagementManager(models.Manager):

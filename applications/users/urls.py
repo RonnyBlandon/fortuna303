@@ -1,5 +1,3 @@
-from django import views
-from django.contrib import admin
 from django.urls import path
 from . import views
 
@@ -27,7 +25,7 @@ urlpatterns = [
         name='update_password'
         ),
     path(
-        'code-verification/<pk>/', 
+        'code-verification/<int:pk>/',
         views.CodeVerificationView.as_view(), 
         name='user_verification'
         ),
@@ -36,8 +34,9 @@ urlpatterns = [
         name='user_email_password'
         ),
     path(
-        'change-password/<pk>/', 
+        'change-password/',
         views.ChangePasswordView.as_view(), 
         name='user_change_password'
         ),
+    path('change-password/<int:pk>/', views.ChangePasswordView.as_view(), name='legacy_change_password'),
 ]

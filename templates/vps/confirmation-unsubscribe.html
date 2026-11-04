@@ -17,7 +17,10 @@
     <p>Al darse de baja, automáticamente se desconectará y borrará su cuenta metatrader5</p>
     <form method="post"> {% csrf_token %}
         <div class="box-buttons">
-            <a class="button-delete" href="{% url 'vps_app:unsubscribe' %}">Sí, quiero hacerlo</a>
+            <form method="post" action="{% url 'vps_app:unsubscribe' %}">
+                {% csrf_token %}
+                <button type="submit" class="button-delete">Sí, quiero hacerlo</button>
+            </form>
             <a class="button-back" href="{% url 'vps_app:panel_user' %}">No, no quiero hacerlo</a>
         </div>
     </form>

@@ -1,27 +1,7 @@
 from pathlib import Path
-from django.core.exceptions import ImproperlyConfigured
-import json
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-
-
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/4.0/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-with open("secret.json") as f:
-    secret = json.loads(f.read())
-
-def get_secret(secret_name, secrets=secret):
-    try:
-        return secrets[secret_name]
-    except:
-        msg = "La variable %s no existe" % secret_name
-        raise ImproperlyConfigured(msg)
-
-
-SECRET_KEY = get_secret('SECRET_KEY')
 
 
 # Application definition
@@ -38,7 +18,7 @@ INSTALLED_APPS = [
     'applications.payments',
     'applications.vps',
     'applications.home',
-    'captcha',
+    'django_recaptcha',
 ]
 
 MIDDLEWARE = [
@@ -106,14 +86,10 @@ USE_I18N = True
 USE_TZ = False
 
 
-# EMAIL SETTINGS
-EMAIL_USE_TLS = True
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_HOST_USER = get_secret('EMAIL')
-EMAIL_HOST_PASSWORD = get_secret('PASS_EMAIL')
-EMAIL_PORT = 587
+# Static files and the historical primary-key type.
+STATIC_URL = '/static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-
-# Recaptcha de Google
-RECAPTCHA_PUBLIC_KEY = "REDACTED_HISTORICAL_CREDENTIAL"
-RECAPTCHA_PRIVATE_KEY = "REDACTED_HISTORICAL_CREDENTIAL"
+TEST_RUNNER = "fortuna_303.postgres_runner.FortunaPostgresRunner"

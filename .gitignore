@@ -1,5 +1,43 @@
-# secret key
-__pycache__
-/metaapi/
+# Configuración privada y archivos locales.
 secret.json
 local.py
+.env
+.env.*
+!.env.example
+*.local.json
+*.pem
+*.key
+/metaapi/
+
+# Entornos virtuales y cachés de Python.
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Logs y archivos temporales.
+*.log
+*.log.*
+logs/
+*.tmp
+*.temp
+*.swp
+*~
+tmp/
+temp/
+
+# Bases y respaldos locales.
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+*.bak
+*.backup
+backups/
+
+# Salida de collectstatic.
+/staticfiles/

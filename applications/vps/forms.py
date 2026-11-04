@@ -4,18 +4,26 @@ from django import forms
 from .models import AccountMt5
 
 class CreateAccountMt5Form(forms.ModelForm):
+    login = forms.RegexField(
+        r"\A[0-9]{1,20}\Z",
+        widget=forms.NumberInput(attrs={'class': 'form-register__input', 'placeholder': 'Usuario'}),
+    )
+    password = forms.CharField(
+        max_length=128, strip=False,
+        widget=forms.PasswordInput(attrs={'class': 'form-register__input', 'placeholder': 'Contraseña'}),
+    )
+
     class Meta:
         model = AccountMt5
         fields = ('login', 'password', 'server')
         widgets = {
-            'login': forms.NumberInput(
-                attrs={'class': 'form-register__input', 'placeholder': 'Usuario'}
-            ),
-            'password': forms.PasswordInput(
-                attrs={'class': 'form-register__input', 'placeholder': 'Contraseña'}
-            ),
             'server': forms.TextInput(
                 attrs={'class': 'form-register__input', 'placeholder': 'Servidor'}
             )
         }
-    
+
+    def clean_login(self):
+        login = self.cleaned_data["login"].lstrip("0")
+        if not login:
+            raise forms.ValidationError("Ingrese un usuario MT5 válido.")
+        return login
