@@ -1,3 +1,5 @@
+import logging
+
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.hashers import check_password
@@ -23,6 +25,7 @@ from .models import Level, User, VerificationCode
 RESET_SESSION = "fortuna_password_reset"
 LOGIN_URL = reverse_lazy("users_app:user_login")
 INVALID_CODE = "El código no es válido o ha caducado. Solicite uno nuevo."
+logger = logging.getLogger(__name__)
 
 
 def notify_admin(subject, user):
@@ -63,6 +66,10 @@ class UserRegisterView(AccountFormView):
                     Level.objects.get(account_level="0"), data["password1"],
                 )
                 code, _ = issue_code(user, ACTIVATE)
+        except (Level.DoesNotExist, Level.MultipleObjectsReturned):
+            logger.error("El registro requiere exactamente un nivel inicial de usuario.")
+            form.add_error(None, "El registro no está disponible temporalmente.")
+            return self.form_invalid(form)
         except IntegrityError:
             if not User.objects.filter(email=data["email"]).exists():
                 raise

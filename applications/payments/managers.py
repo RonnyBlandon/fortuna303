@@ -42,20 +42,23 @@ class VpsPaymentManager(models.Manager):
 class TraderPaymentManager(models.Manager):
     """ Procedimientos para TraderPayment """
 
+    _matching_owner = models.Q(id_management__id_user_id=models.F("id_user_id"))
+
+    def with_consistent_owner(self):
+        return self.filter(self._matching_owner)
+
+    def with_conflicting_owner(self):
+        return self.exclude(self._matching_owner)
+
     def trader_payments_by_management(self, id_management: int):
         payments = self.filter(id_management=id_management).order_by('-id')
         return payments
 
     def trader_payments_by_user(self, id_user: int):
-        payments = self.filter(id_user=id_user).order_by('-id')
-        return payments
+        return self.with_consistent_owner().filter(id_user=id_user).order_by("-id")
 
     def unpaid_trader_payments(self, id_user: int):
-        payments = self.filter(id_user=id_user, status='Pagar')
-        if payments:
-            return True
-        else:
-            return False
+        return self.with_consistent_owner().filter(id_user=id_user, status="Pagar").exists()
 
     def trader_payments_by_status(self, status: str):
         payments = self.filter(status=status).order_by('-id')

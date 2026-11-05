@@ -72,15 +72,9 @@ class PanelUserView(LoginRequiredMixin, TemplateView):
         context['profits_pages'] = paginator1.num_pages
         
         # Paginando los trades de la cuenta madre
-        data = trading_history()
-        if data == None:
-            context['operations'] = []
-        else:
-            list_trades = data
-            paginator2 = Paginator(list_trades, 10)
-            page2 = self.request.GET.get('page2')
-            context['operations'] = paginator2.get_page(page2)
-            context['operations_pages'] = paginator2.num_pages
+        paginator2 = Paginator(trading_history() or [], 10)
+        context['operations'] = paginator2.get_page(self.request.GET.get('page2'))
+        context['operations_pages'] = paginator2.num_pages
 
         operations = AccountOperation.objects.filter(
             id_account_mt5__id_user_id=id_user,

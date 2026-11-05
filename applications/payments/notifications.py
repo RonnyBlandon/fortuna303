@@ -4,12 +4,18 @@ import logging
 from applications.users.function import create_mail, notification_admin_by_mail
 
 from .models import ForexPlanPayment, StockPlanPayment, TraderPayment
+from .protocol import TraderPaymentOwnershipConflict
 
 
 logger = logging.getLogger(__name__)
 
 
 def invoice_mail(payment):
+    if isinstance(payment, TraderPayment) and not TraderPayment.objects.with_consistent_owner().filter(
+        pk=payment.pk, id_user_id=payment.id_user_id, id_management_id=payment.id_management_id,
+    ).exists():
+        raise TraderPaymentOwnershipConflict()
+
     user = payment.id_user
     context = {
         "id_payment": payment.pk, "name": user.get_full_name(), "status": payment.status,
@@ -35,6 +41,9 @@ def notify_payment(payment):
     try:
         service, mail = invoice_mail(payment)
         mail.send(fail_silently=False)
+    except TraderPaymentOwnershipConflict:
+        logger.error("Avisos omitidos por titularidad inconsistente. Pago local %s.", payment.pk)
+        return
     except Exception:
         logger.error("Falló el envío de la factura de un pago confirmado.")
     try:

@@ -23,12 +23,14 @@
             <h2>Registrate</h2>
             <p>Por favor complete el formulario para crear una cuenta.</p>
         </div>
-        {{form.error}}
+        {{ form.non_field_errors }}
+        {{ form.name.errors }}
         <label class="form-register__label">
             <img src="{% static 'img/icono-user.svg' %}" alt="icono-user">
             {{form.name}}
         </label>
 
+        {{ form.last_name.errors }}
         <label class="form-register__label">
             <img src=" {% static 'img/icono-user.svg' %}" alt="icono-user">
             {{form.last_name}}
@@ -40,17 +42,19 @@
             {{form.email}}
         </label>
         
-            {{form.password2.errors}}
+        {{ form.password1.errors }}
         <label class="form-register__label">
             <img src="{% static 'img/icono-contraseña.svg' %}" alt="icono-contraseñá">
             {{form.password1}}
         </label>
 
+        {{ form.password2.errors }}
         <label class="form-register__label">
             <img src="{% static 'img/icono-contraseña.svg' %}" alt="icono-contraseña">
             {{form.password2}}
         </label>
-        {{form.captcha}}
+        {{ form.captcha.errors }}
+        {{ form.captcha }}
 
         <input class="form-register__input-submit" type="submit" value="Registrar">
 

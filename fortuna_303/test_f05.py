@@ -19,6 +19,7 @@ from applications.vps.models import ARCHIVED, AccountManagement, AccountMt5, Acc
 from applications.vps.tests import run_provider_mock
 from scripts_de_fortuna303 import bootstrap, funtions_panel_user as history, funtions_payment as billing
 
+from .legacy_trader_fixtures import legacy_trader_ownership
 
 FRIDAY = date(2026, 11, 6)
 END = datetime(2026, 11, 6, 22, tzinfo=UTC)
@@ -410,11 +411,14 @@ class BillingTests(TestCase):
         other, _ = owner("other", "22")
         first = management(self.user, FRIDAY - timedelta(days=14))
         foreign = management(other, FRIDAY - timedelta(days=7))
-        for summary in (first, first, foreign):
+        for summary in (first, first):
             pay(
                 TraderPayment, self.user, expiration=summary.end_date, created_date=summary.start_date,
                 status="Pagar", id_management=summary,
             )
+        with legacy_trader_ownership():
+            pay(TraderPayment, self.user, expiration=foreign.end_date, created_date=foreign.start_date,
+                status="Pagar", id_management=foreign)
         self.assertFalse(billing.has_overdue_debt(self.user, Mt5Action.Kind.TRADER, FRIDAY))
         second = management(self.user)
         pay(TraderPayment, self.user, created_date=second.start_date, status="Pagar", id_management=second)

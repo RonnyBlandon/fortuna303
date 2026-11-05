@@ -8,6 +8,10 @@ class InvalidPayment(ValueError):
     """La operación o los datos no coinciden con el pago local."""
 
 
+class TraderPaymentOwnershipConflict(InvalidPayment):
+    """El titular del pago de gestión difiere del titular de la gestión."""
+
+
 class ProviderUnavailable(Exception):
     """Fallo recuperable o estado remoto todavía desconocido."""
 

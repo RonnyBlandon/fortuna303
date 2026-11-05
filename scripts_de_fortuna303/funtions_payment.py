@@ -7,11 +7,12 @@ from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef
+from django.db.models import Exists, F, OuterRef, Q
 
 from applications.payments.functions import expiration_vps
 from applications.payments.models import ForexPlanPayment, StockPlanPayment, TraderPayment, VpsPayment
 from applications.payments.products import FOREX, outstanding_mt5, pending_payments
+from applications.payments.protocol import TraderPaymentOwnershipConflict
 from applications.users.models import User
 from applications.vps.metaapi import (
     confirm_removal, finish_action, pending_actions, report_pending, reserve_action,
@@ -106,12 +107,25 @@ def add_trader_payment(user_id, now, cutoff):
     if now <= cutoff or cutoff.date() != period_end:
         return
     user = User.objects.select_for_update().get(pk=user_id)
+    conflicts = list(TraderPayment.objects.with_conflicting_owner().filter(
+        Q(id_user=user, expiration=period_end) |
+        Q(id_management__id_user=user, id_management__end_date=period_end),
+    ).values_list("pk", "id_management_id"))
+    if conflicts:
+        for payment_id, management_id in conflicts:
+            logger.error(
+                "Titularidad inconsistente en cierre semanal. usuario=%s pago=%s gestión=%s período=%s",
+                user.pk, payment_id, management_id, period_end,
+            )
+        raise TraderPaymentOwnershipConflict()
     if (not user.is_active or not user.subscriber
             or not AccountMt5.objects.filter(id_user=user).exclude(status=ARCHIVED).exists()):
         return
     if TraderPayment.objects.filter(id_user=user, expiration=period_end).exists():
         return
-    summaries = list(AccountManagement.objects.filter(id_user=user, end_date=period_end).order_by("pk")[:2])
+    summaries = list(
+        AccountManagement.objects.select_for_update().filter(id_user=user, end_date=period_end).order_by("pk")[:2]
+    )
     if len(summaries) != 1:
         logger.warning("Gestión ausente o ambigua. Usuario local %s, período %s.", user.pk, period_end)
         return False
@@ -246,7 +260,11 @@ def run_friday():
 
 
 def close_week_for_user(user_id, now, cutoff):
-    if add_trader_payment(user_id, now, cutoff) is False:
+    try:
+        result = add_trader_payment(user_id, now, cutoff)
+    except TraderPaymentOwnershipConflict:
+        return False
+    if result is False:
         # Conservar acceso al historial hasta el cierre. Los retiros ya iniciados se concilian por lectura.
         suspend_user(user_id, Mt5Action.Kind.TRADER, now.date(), reconcile_only=True)
         return False

@@ -19,11 +19,20 @@ PY='/c/Users/Ronny/Desktop/entornos/fortuna303/Scripts/python.exe'
 
 `manage.py`, WSGI y ASGI cargan `fortuna_303.settings.development` de forma predeterminada. El perfil de desarrollo sirve las páginas públicas como vista previa de solo lectura. Utiliza las claves PostgreSQL existentes de `secret.json` y exige `fortuna_local` en loopback:5432. La conexión solicita transacciones de solo lectura. El perfil bloquea rutas con efectos y usa correo descartable. Para probar autenticación y pagos, usa la suite con datos sintéticos.
 
-El arranque WSGI local puede comprobarse por separado:
+El arranque WSGI local puede comprobarse por separado. El primer comando reúne
+los recursos de desarrollo en `staticfiles`, que Git ignora.
 
 ```bash
-"$PY" -B -m granian --interface wsgi --host 127.0.0.1 --port 8001 fortuna_303.wsgi:application
+"$PY" -B manage.py collectstatic --noinput
+"$PY" -B -m granian --interface wsgi --host 127.0.0.1 --port 8001 --workers 1 --backpressure 16 --static-path-mount staticfiles fortuna_303.wsgi:application
 ```
+
+En este perfil, `GET /` devuelve 200 y `GET /payments/` devuelve 403 por
+diseño. Para verificar el Admin con una sesión y los formularios que escriben
+datos, ejecuta las pruebas PostgreSQL. La carpeta fuente `static/` conserva los
+recursos propios y `collectstatic` obtiene los del Admin de Django instalado.
+Si una publicación anterior dejó archivos antiguos del Admin en `STATIC_ROOT`,
+reúne los recursos en un destino nuevo y vacío antes de publicar.
 
 ## Pruebas PostgreSQL
 
@@ -38,6 +47,96 @@ La migración `payments.0003_stockplanpayment_forexplanpayment` se reconstruyó 
 ## Configuración productiva
 
 `fortuna_303.settings.prod` es un perfil explícito. Lee la configuración privada desde `FORTUNA_SECRET_FILE` o desde el `secret.json` de la raíz. Conserva los nombres de las claves existentes de base de datos, correo, Stripe, PayPal y MetaApi. Las claves de reCAPTCHA que antes estaban incrustadas ahora se suministran mediante `RECAPTCHA_PUBLIC_KEY` y `RECAPTCHA_PRIVATE_KEY` en el archivo privado de producción. El perfil fue comprobado con valores sintéticos. La disponibilidad real de los proveedores y el despliegue por IIS quedan para fases posteriores.
+
+### Publicación futura en Windows Server 2022
+
+Los siguientes pasos corresponden a una intervención de despliegue autorizada.
+Mantén directorios, entorno, identidad de ejecución, ACL, logs y rol PostgreSQL
+propios de Fortuna303. Usa una base operativa identificada explícitamente en
+PostgreSQL 18.6. Concede lectura del archivo privado y la clave TLS solo a la
+identidad que los necesita. Mantén ambos fuera del directorio publicado por IIS.
+Conserva una `SECRET_KEY` aleatoria y estable. Verifica que exista exactamente un
+nivel `account_level="0"` con los valores comerciales aprobados antes de abrir
+el registro.
+
+Ejecuta esta secuencia desde la raíz de la futura versión. Usa rutas del
+servidor y un certificado backend válido para el nombre que use ARR.
+
+```powershell
+$pyFortuna = '<ruta del entorno Fortuna303>\Scripts\python.exe'
+$env:DJANGO_SETTINGS_MODULE = 'fortuna_303.settings.prod'
+$env:FORTUNA_SECRET_FILE = '<ruta privada absoluta de Fortuna303>'
+& $pyFortuna -B -m pip check
+& $pyFortuna -B manage.py check --deploy --fail-level WARNING
+& $pyFortuna -B manage.py collectstatic --noinput
+& $pyFortuna -B -m granian --interface wsgi --host 127.0.0.1 --port 8001 --workers 1 --backpressure 16 --ssl-certificate '<certificado backend PEM>' --ssl-keyfile '<clave backend PKCS#8 PEM>' fortuna_303.wsgi:application
+```
+
+`8001`, un worker y `16` son valores de partida para verificar en el servidor.
+Reserva un puerto exclusivo y mide capacidad antes de fijarlos. El comando
+ejecuta Granian en primer plano. En la intervención de despliegue, comprueba
+parada y arranque bajo la identidad y el supervisor que vayan a utilizarse.
+
+1. En IIS 10, usa un sitio y enlace HTTPS exclusivos para `fortuna303.com`,
+   con certificado público válido. Redirige HTTP al host canónico mediante
+   URL Rewrite. Configura el proxy de ARR y aplica la regla de reescritura al
+   sitio de Fortuna303. Evalúa el impacto antes de tocar opciones globales de ARR.
+2. Mapea `/static/` a `STATIC_ROOT` como directorio virtual de solo lectura.
+   Excluye `^static(?:/|$)` de la regla de proxy y deja que IIS devuelva 404
+   para un recurso estático ausente. Mantén desactivados los listados y verifica
+   los MIME de CSS, JS, fuentes, SVG e imágenes. Revisa las rutas públicas
+   históricas antes de habilitar multimedia. Conserva los archivos históricos
+   y publica solo las rutas y los archivos expresamente aprobados.
+3. Para las demás rutas, reescribe `^(.*)$` al backend HTTPS
+   `https://<nombre-backend>:8001/{R:1}` con consulta preservada y
+   `stopProcessing`. El nombre backend debe resolver a loopback en el
+   servidor y su certificado debe ser de confianza para ARR. Conserva el
+   encabezado `Host: fortuna303.com` hacia Django. Limita Granian a loopback
+   y comprueba que una petición desde otra máquina no alcance su puerto.
+4. Comprueba que IIS descarta o sobrescribe los encabezados reenviados del
+   cliente, como `Forwarded` y `X-Forwarded-Proto`. Con TLS en ambos tramos,
+   Django determina HTTPS por el esquema WSGI de Granian. Mantén
+   `SECURE_PROXY_SSL_HEADER` sin configurar. Si se propone descargar TLS
+   hacia un backend HTTP, esa variante requiere verificar primero la
+   reescritura confiable y la separación del backend para evitar bucles o
+   aceptar un encabezado falsificado. [ARR y TLS al backend](https://learn.microsoft.com/en-us/iis/extensions/configuring-application-request-routing-arr/http-load-balancing-using-application-request-routing) · [Encabezados con URL Rewrite](https://learn.microsoft.com/en-us/iis/extensions/url-rewrite-module/setting-http-request-headers-and-iis-server-variables)
+5. Desde fuera del servidor comprueba la redirección sin bucles, host válido,
+   CSRF del mismo origen, cookies `Secure`, encabezados y errores 400,
+   403, 404 y 500. Mantén el cuerpo de los webhooks intacto y conserva las
+   cabeceras de firma, los códigos de respuesta y los redirects de la aplicación.
+   Revisa la política de errores de IIS para que conserve la respuesta de Django.
+   `CSRF_TRUSTED_ORIGINS` se deja vacío para el único origen canónico. Si se
+   aprueba otro origen, define y verifica su esquema y host exactos.
+6. Verifica que los logs de IIS, ARR, Granian y las tareas no guarden
+   cuerpos, cookies, cabeceras de autorización, credenciales ni consultas
+   con tokens. En particular, excluye `cs-uri-query` de los logs W3C.
+   Evita habilitar trazas de proveedores o acceso detallado sin filtros.
+   Confirma retención, permisos y alertas. El perfil de producción usa SMTP
+   con TLS y claves privadas de reCAPTCHA. Valida la configuración efectiva
+   de SMTP, reCAPTCHA y los dos proveedores Live en su intervención autorizada.
+
+### Ensayo de migración antes de publicar
+
+1. Con autorización específica, restaura un respaldo verificado a una base
+   separada, con nombre y rol distintos y con correo y proveedores bloqueados.
+   Registra versión, identidad, OID, catálogo, filas de `django_migrations` y
+   copias de referencia. Conserva la restauración histórica protegida.
+2. Compara el grafo de esta versión con el historial restaurado y ejecuta
+   `manage.py showmigrations --plan` y `manage.py migrate --plan` contra la
+   copia. Confronta el catálogo real con la migración Forex/Stock reconstruida
+   y verifica la titularidad de los pagos de gestión identificados en F-01B.
+   Si el historial y el catálogo discrepan, detén el ensayo y concilia los
+   registros antes de aplicar operaciones o marcar migraciones.
+3. Aplica `migrate` en la copia tras revisar el plan. Comprueba conservación de
+   recuentos, estados, hashes, referencias de pago, cuentas cifradas, vínculos
+   MT5, operaciones, suscripciones, secuencias y claves foráneas. Verifica
+   `makemigrations --check --dry-run` y prueba el arranque aislado.
+   Mide la ventana y ensaya restaurar el respaldo en caso de fallo.
+   La migración del código de verificación legado retira su columna.
+
+F-06 aplicó 28 migraciones desde cero y verificó transiciones históricas
+sintéticas en `test_fortuna303`. El ensayo con la copia controlada se mantiene
+pendiente.
 
 ## Pagos en F-03
 
@@ -93,6 +192,31 @@ $env:DJANGO_SETTINGS_MODULE = 'fortuna_303.settings.prod'
 ```
 
 La salida es 0 en una ejecución correcta, 1 si falló alguna cuenta o quedó un retiro pendiente y 2 si se rechazó el perfil. El perfil local de vista previa y las bases protegidas quedan excluidos del arranque. Para pruebas usar el ejecutor PostgreSQL y sus proveedores simulados. Los errores registran identificadores locales y los avisos por correo se envían tras el commit. Si el correo falla o el proceso se interrumpe después del commit, comprobar el registro existente y gestionar el aviso por separado.
+
+### Propuesta para el Programador de tareas
+
+Define una tarea por script. En cada acción, usa como programa el Python x64
+del entorno Fortuna303, como argumentos `-B -m scripts_de_fortuna303.<módulo>`
+y como directorio de inicio la raíz de la versión. La identidad de ejecución
+debe recibir `DJANGO_SETTINGS_MODULE` y `FORTUNA_SECRET_FILE`, además de
+`WEEKLY_TRADING_CLOSE` para el cierre. Verifica que el entorno sea efectivo
+desde esa identidad y utiliza el archivo privado para credenciales.
+
+| Módulo | Disparador y recuperación propuestos |
+| --- | --- |
+| `run_every_30_minutes` | Cada 30 minutos. Si falla la última lectura tras el corte, recuperarla antes de intentar emitir la gestión. |
+| `run_2_times_a_day` | Dos horas diarias a confirmar por el operador. Ante un código 1, reintentar de forma acotada y revisar las incidencias persistentes. |
+| `run_friday` | Activar después del corte confirmado y de la sincronización final. Permitir reintentos acotados antes del domingo a las 19:00 de Honduras. |
+
+Configura la política **No iniciar una nueva instancia** (`IgnoreNew`) por
+tarea y una sola definición activa de cada tarea. Los bloqueos PostgreSQL
+por titular y cuenta protegen las escrituras y acciones remotas entre
+procesos. Verifica la zona efectiva y evita que el inicio tras una
+interrupción ejecute el cierre fuera del período que se quiere conciliar.
+Recoge stdout y stderr, alerta sobre código 1 y revisa código 2 como
+configuración rechazada. Un 0 antes del corte indica que la emisión aún no
+correspondía. Valida el resultado del período con la gestión y su punto de
+sincronización. [Política de instancias](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-multipleinstancespolicy-settingstype-element)
 
 ### Cierre semanal en F-05B
 

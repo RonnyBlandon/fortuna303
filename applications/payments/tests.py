@@ -20,6 +20,7 @@ from django.urls import reverse
 
 from applications.users.models import Level, User
 from applications.vps.models import AccountManagement, AccountMt5
+from fortuna_303.legacy_trader_fixtures import legacy_trader_ownership
 
 from .checkout import bind_order, record_result, reserve, start_checkout
 from .models import ForexPlanPayment, PaymentAttempt, StockPlanPayment, TraderPayment, VpsPayment
@@ -481,7 +482,8 @@ class AccreditationTests(TestCase):
                 self.assertEqual(account.reconnect, index >= 1)
 
     def test_historical_management_owner_mismatch_and_expired_subscriber_are_preserved(self):
-        invoice = TraderPayment.objects.create(id_user=self.buyer, id_management=management(self.other), **INVOICE)
+        with legacy_trader_ownership():
+            invoice = TraderPayment.objects.create(id_user=self.buyer, id_management=management(self.other), **INVOICE)
         with self.assertRaises(InvalidPayment):
             reserve(self.buyer.pk, "renewal-trader", "inicio", invoice.pk, "stripe")
         invoice.refresh_from_db()
@@ -502,7 +504,6 @@ class AccreditationTests(TestCase):
         target = TraderPayment.objects.create(id_user=self.buyer, id_management=management(self.buyer), **INVOICE)
         attempt = make_attempt(self.buyer, "stripe", "renewal-trader", target.pk)
         mutations = (
-            ({"id_user": self.other}, {"id_user": self.buyer}),
             ({"total": 21}, {"total": 20}),
             ({"status": "Cancelado"}, {"status": "Pagar"}),
             ({"expiration": date(2026, 3, 1)}, {"expiration": INVOICE["expiration"]}),
@@ -512,7 +513,13 @@ class AccreditationTests(TestCase):
             with self.assertRaises(InvalidPayment):
                 record_result(attempt, "paid", "pi_synthetic")
             TraderPayment.objects.filter(pk=target.pk).update(**restore)
-        AccountManagement.objects.filter(pk=target.id_management_id).update(id_user=self.other)
+        with legacy_trader_ownership():
+            TraderPayment.objects.filter(pk=target.pk).update(id_user=self.other)
+        with self.assertRaises(InvalidPayment):
+            record_result(attempt, "paid", "pi_synthetic")
+        with legacy_trader_ownership():
+            TraderPayment.objects.filter(pk=target.pk).update(id_user=self.buyer)
+            AccountManagement.objects.filter(pk=target.id_management_id).update(id_user=self.other)
         with self.assertRaises(InvalidPayment):
             record_result(attempt, "paid", "pi_synthetic")
         attempt.refresh_from_db()
@@ -660,6 +667,7 @@ class HistoricalMigrationTests(TransactionTestCase):
             old_trader = old_apps.get_model("payments", "TraderPayment")
             for _ in range(2):
                 old_trader.objects.create(id_user=buyer, id_management=account, **INVOICE)
+            historical_payments = list(old_trader.objects.filter(id_user=buyer).order_by("pk").values())
             buyer.subscriber = True
             buyer.save(update_fields=["subscriber"])
             pk = buyer.pk
@@ -670,5 +678,8 @@ class HistoricalMigrationTests(TransactionTestCase):
                                                   transaction_id="").count(), 2)
         self.assertEqual(TraderPayment.objects.filter(id_user_id=pk, status="Pagar",
                                                      id_management__id_user_id=other.pk).count(), 2)
+        self.assertEqual(
+            list(TraderPayment.objects.filter(id_user_id=pk).order_by("pk").values()), historical_payments,
+        )
         self.assertFalse(PaymentAttempt.objects.exists())
         call_command("makemigrations", check=True, dry_run=True, interactive=False, verbosity=0)
