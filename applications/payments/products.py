@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
+from django.db.models import Exists, OuterRef
 
 from applications.vps.models import AccountManagement
 
@@ -32,6 +33,21 @@ FOREX = {
     "inicio": (87, "Paquete Inicio - Senales automatizadas generadas por bot de trading."),
     "elevate": (97, "Paquete Elevate - Senales enviadas por trader profesional."),
 }
+
+
+def pending_payments(model, user):
+    payments = model.objects.filter(id_user=user, status="Pagar", payment_method="", transaction_id="")
+    if model is TraderPayment:
+        payments = payments.filter(id_management__id_user=user)
+        period = {"id_management__end_date": OuterRef("id_management__end_date"), "id_management__id_user": user}
+    else:
+        period = {"created_date": OuterRef("created_date"), "expiration": OuterRef("expiration")}
+    confirmed = model.objects.filter(id_user=user, status="Pagado", **period)
+    return payments.filter(~Exists(confirmed))
+
+
+def outstanding_mt5(user):
+    return pending_payments(VpsPayment, user).exists() or pending_payments(TraderPayment, user).exists()
 
 
 @dataclass(frozen=True)

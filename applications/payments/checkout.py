@@ -14,7 +14,7 @@ from . import stripe as stripe_checkout
 from .models import PaymentAttempt, VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment
 from .notifications import notify_payment
 from .paypal import PayPalOrders
-from .products import quote, renewal, validate_eligibility
+from .products import outstanding_mt5, quote, renewal, validate_eligibility
 from .protocol import InvalidPayment, ProviderUnavailable, valid_identifier
 
 
@@ -120,10 +120,7 @@ def apply_payment(attempt, user, reference):
         payment.transaction_id = reference
         payment.save(update_fields=["status", "payment_method", "transaction_id"])
         if isinstance(payment, (VpsPayment, TraderPayment)):
-            if not (
-                VpsPayment.objects.filter(id_user=user, status="Pagar").exists()
-                or TraderPayment.objects.filter(id_user=user, status="Pagar").exists()
-            ):
+            if not outstanding_mt5(user):
                 AccountMt5.objects.filter(id_user=user, status="0").update(reconnect=True)
     elif attempt.service == "first-payment":
         payment = VpsPayment.objects.save_payment_vps(attempt.amount, user, method, reference)

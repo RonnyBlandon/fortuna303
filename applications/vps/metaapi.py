@@ -1,225 +1,321 @@
-from asyncio import run
+from asyncio import run, timeout
 import logging
+
 from cryptography.fernet import InvalidToken
-from django.core.exceptions import PermissionDenied
-from django.views.decorators.debug import sensitive_variables
-from fortuna_303.settings.secrets import get_secret
-from metaapi_cloud_sdk import MetaApi, CopyFactory
-from metaapi_cloud_sdk.clients.error_handler import NotFoundException
-from metaapi_cloud_sdk.clients.timeout_exception import TimeoutException
 from django.contrib import messages
-# import models
-from .models import ARCHIVED, AccountMt5
+from django.core.exceptions import PermissionDenied
+from django.db import connection, transaction
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+from metaapi_cloud_sdk import CopyFactory, MetaApi
+from metaapi_cloud_sdk.clients.error_handler import NotFoundException
 
-# imports functions
+from applications.payments.products import outstanding_mt5
+from applications.users.models import User
+from fortuna_303.settings.secrets import get_secret
+
 from .functions import decrypt_password
+from .models import ARCHIVED, AccountMt5, Mt5Action
 
-app_token = get_secret("METAAPI_TOKEN")
+
 logger = logging.getLogger(__name__)
+REMOVALS = {Mt5Action.Kind.ARCHIVE, Mt5Action.Kind.VPS, Mt5Action.Kind.TRADER}
 
 
-@sensitive_variables("password")
-async def create_server_mt5(name: str, login: str, password: str, server: str, level, request):
-    # Mayormente los nombres de los servidores inician con el nombre del broker seguido de un "-" para 
-    # difereciar los servidores de cuentas reales(Live) con las cuentas demo(Demo).
-    # Para saber que cuenta de mt5 esta en la lista de brokers con perfiles de aprovisionamiento en metaapi
-    # hay que tomar el nombre del broker antes del signo "-" y buscarlo en la lista de metaapi. 
-    substrings = server.split("-")
-    broker_name = substrings[0]
-    
+def metaapi_client():
+    return MetaApi(get_secret("METAAPI_TOKEN"), {"retryOpts": {"retries": 0}})
+
+
+def verify_remote_account(account, remote_id, login=None, server=None):
+    if (account.id != remote_id
+            or (login is not None and str(account.login).lstrip("0") != login.lstrip("0"))
+            or (server is not None and account.server.casefold() != server.casefold())):
+        raise ValueError("La identidad remota de MT5 no coincide.")
+
+
+@sensitive_variables("password", "payload")
+async def create_server_mt5(name, login, password, server, level, request, *, tag):
+    api = metaapi_client()
     try:
-        api = MetaApi(app_token)
-        account = None
-        profile = None
-        profiles = await api.provisioning_profile_api.get_provisioning_profiles()
-        
-        for item in profiles:
-            if item.name == broker_name:
-                profile = item
-                break
-        
-        if not profile:
-            # Hacemos la creación de la cuenta mt5 dejando que metaapi lo cree y configure en automático.
-            account = await api.metatrader_account_api.create_account(account={
-                'name': name,
-                'type': 'cloud',
-                'login': login,
-                'platform': 'mt5',
-                'region': 'new-york',
-                # password can be investor password for read-only access
-                'password': password,
-                'server': server,
-                'application': 'MetaApi',
-                'copyFactoryRoles': ['SUBSCRIBER'],
-                'magic': 0,
-                'quoteStreamingIntervalInSeconds': 2.5,  # set to 0 to receive quote per tick
-                # set this field to 'high' value if you want to increase uptime of your account (recommended for production environments)
-                'reliability': 'high'
-            })
-        else:
-            # Hacemos la creación de la cuenta mt5 con el perfile de aprovisionamiento.
-            account = await api.metatrader_account_api.create_account(account={
-                'name': name,
-                'type': 'cloud',
-                'login': login,
-                'platform': 'mt5',
-                'region': 'new-york',
-                # password can be investor password for read-only access
-                'password': password,
-                'server': server,
-                'provisioningProfileId': profile.id,
-                'application': 'MetaApi',
-                'copyFactoryRoles': ['SUBSCRIBER'],
-                'magic': 0,
-                'quoteStreamingIntervalInSeconds': 2.5,  # set to 0 to receive quote per tick
-                # set this field to 'high' value if you want to increase uptime of your account (recommended for production environments)
-                'reliability': 'high'
-            })
-
-        # Despues de crear la cuenta se verifica si la cuenta esta entre los limites del nivel de usuario
-        if account:
-            connection = account.get_rpc_connection()
-            await connection.connect()
-            await connection.wait_synchronized()
-
-            account_info = await connection.get_account_information()
-            balance = account_info['balance']
-
-            if balance < level.min_balance or balance > level.max_balance:
-                await account.remove()
-                messages.add_message(request=request, level=messages.ERROR, message=f'Fallo en la creación y conexión de la cuenta. El balance de la cuenta debe estar entre {level.min_balance} y {level.max_balance} dólares.')
-            else:
-                return {'id': account.id}
-
-        else:
-            messages.add_message(request=request, level=messages.ERROR, message='Fallo en la creación y conexión de la cuenta. Los datos de la cuenta son incorrectos.')
-
-    except TimeoutException:
-        messages.add_message(request=request, level=messages.ERROR, message='Tiempo de espera excedido no se recibio ninguna respuesta, intentelo mas tarde o mande un mensaje en la pagina de contacto.')
-    except Exception:
-        logger.warning("Falló el aprovisionamiento de una cuenta MT5.")
-        messages.error(request, "No se pudo conectar la cuenta MT5.")
+        async with timeout(180):
+            profiles = await api.provisioning_profile_api.get_provisioning_profiles()
+            profile = next((item for item in profiles if item.name == server.split("-")[0]), None)
+            payload = {
+                "name": name, "type": "cloud", "login": login, "platform": "mt5", "region": "new-york",
+                "password": password, "server": server, "application": "MetaApi", "tags": [tag],
+                "copyFactoryRoles": ["SUBSCRIBER"], "magic": 0, "quoteStreamingIntervalInSeconds": 2.5,
+                "reliability": "high",
+            }
+            if profile:
+                payload["provisioningProfileId"] = profile.id
+            account = await api.metatrader_account_api.create_account(account=payload)
+            verify_remote_account(account, account.id, login, server)
+            if tag not in (account.tags or []):
+                raise ValueError("La cuenta aprovisionada no confirma la solicitud.")
+            await account.wait_connected(timeout_in_seconds=60)
+            rpc = account.get_rpc_connection()
+            try:
+                await rpc.connect()
+                await rpc.wait_synchronized({"timeoutInSeconds": 60})
+                balance = (await rpc.get_account_information())["balance"]
+            finally:
+                await rpc.close()
+            if not level.min_balance <= balance <= level.max_balance:
+                messages.error(request, f"El balance debe estar entre {level.min_balance} y {level.max_balance} dólares.")
+                # El resultado remoto existe. Requiere revisión antes de un nuevo aprovisionamiento.
+                return {"id": account.id, "eligible": False}
+            return {"id": account.id}
+    finally:
+        api.close()
 
 
 async def configure_copyfactory(slave_account_id):
+    api = metaapi_client()
     try:
-        api = MetaApi(app_token)
-        copy_factory = CopyFactory(app_token)
-        provider_accounts = await api.metatrader_account_api.get_accounts(accounts_filter={'copyFactoryRoles': ['PROVIDER']})
-        if provider_accounts:
-            master_metaapi_account = provider_accounts[0]
-
-        slave_metaapi_account = await api.metatrader_account_api.get_account(slave_account_id)
-        if (slave_metaapi_account is None) or slave_metaapi_account.copy_factory_roles is None or 'SUBSCRIBER' not \
-                in slave_metaapi_account.copy_factory_roles:
-            raise Exception('Please specify SUBSCRIBER copyFactoryRoles value in your MetaApi '
-                            'account in order to use it in CopyFactory API')
-
-        configuration_api = copy_factory.configuration_api
-        strategies = await configuration_api.get_strategies()
-        strategy = next(
-            (s for s in strategies if s['accountId'] == master_metaapi_account.id), None)
-        if strategy:
-            strategy_id = strategy['_id']
-        else:
-            strategy_id = await configuration_api.generate_strategy_id()
-            strategy_id = strategy_id['id']
-
-        # create subscriber
-        suscriber = await configuration_api.update_subscriber(slave_metaapi_account.id, {
-            'name': f'Esta suscripción es de {slave_metaapi_account.name}',
-            'subscriptions': [
-                {
-                    'strategyId': strategy_id,
-                    'multiplier': 1
-                }
-            ]
-        })
-
-        return suscriber
-
-    except Exception:
-        logger.warning("Falló la configuración de CopyFactory.")
+        async with timeout(90):
+            configuration = CopyFactory(get_secret("METAAPI_TOKEN")).configuration_api
+            providers = await api.metatrader_account_api.get_accounts(
+                accounts_filter={"copyFactoryRoles": ["PROVIDER"]},
+            )
+            slave = await api.metatrader_account_api.get_account(slave_account_id)
+            verify_remote_account(slave, slave_account_id)
+            if not providers or "SUBSCRIBER" not in (slave.copy_factory_roles or []):
+                raise ValueError("Faltan roles de CopyFactory.")
+            strategies = await configuration.get_strategies()
+            strategy = next((item for item in strategies if item["accountId"] == providers[0].id), None)
+            if strategy is None:
+                raise ValueError("El proveedor CopyFactory requiere una estrategia configurada.")
+            strategy_id = strategy["_id"]
+            await configuration.update_subscriber(slave_account_id, {
+                "name": f"Esta suscripción es de {slave.name}",
+                "subscriptions": [{"strategyId": strategy_id, "multiplier": 1}],
+            })
+            subscriber = await configuration.get_subscriber(slave_account_id)
+            if (subscriber["_id"] != slave_account_id
+                    or [(item["strategyId"], item["multiplier"]) for item in subscriber["subscriptions"]]
+                    != [(strategy_id, 1)]):
+                raise ValueError("CopyFactory no confirmó la suscripción solicitada.")
+            return True
+    finally:
+        api.close()
 
 
-async def delete_server_mt5(account_id):
-    api = MetaApi(app_token)
+async def delete_server_mt5(account_id, *, login, server):
+    api = metaapi_client()
     try:
-        account = await api.metatrader_account_api.get_account(account_id=account_id)
-        await account.remove()
-    except NotFoundException:
-        # A previous request or the suspension job may already have removed it.
-        pass
+        async with timeout(90):
+            try:
+                account = await api.metatrader_account_api.get_account(account_id)
+                verify_remote_account(account, account_id, login, server)
+                await account.remove()
+                await account.wait_removed(timeout_in_seconds=45)
+            except NotFoundException:
+                pass
+    finally:
+        api.close()
+
+
+async def remote_account_absent(account_id):
+    api = metaapi_client()
+    try:
+        async with timeout(30):
+            try:
+                account = await api.metatrader_account_api.get_account(account_id)
+                verify_remote_account(account, account_id)
+            except NotFoundException:
+                return True
+            return False
+    finally:
+        api.close()
+
+
+def pending_actions(user):
+    return Mt5Action.objects.filter(user=user, finished_at__isnull=True)
+
+
+def reserve_action(user, kind, *, account=None, login=None, server=None):
+    # El llamador tiene bloqueado al usuario y, cuando corresponde, su cuenta.
+    if pending_actions(user).exists():
+        return None
+    return Mt5Action.objects.create(
+        user=user, account=account, kind=kind,
+        login=account.login if account else login, server=account.server if account else server,
+        previous_status=account.status if account else "",
+        previous_remote_id=account.id_client_metaapi if account else "",
+    )
+
+
+def same_account(action, account):
+    return (
+        account is not None and account.pk == action.account_id and account.id_user_id == action.user_id
+        and account.status == action.previous_status and account.id_client_metaapi == action.previous_remote_id
+        and account.login == action.login and account.server == action.server
+    )
+
+
+def finish_action(action):
+    action.finished_at = timezone.now()
+    action.save(update_fields=["finished_at"])
+
+
+def unique_remote_reference(remote_id, account_id):
+    return bool(remote_id) and not AccountMt5.objects.filter(
+        id_client_metaapi=remote_id,
+    ).exclude(pk=account_id).exists()
+
+
+def lock_reference(namespace, value):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            [f"fortuna303.mt5.{namespace}:{value}"],
+        )
+
+
+def report_pending(action):
+    logger.warning("Acción MT5 pendiente de conciliación. Acción local %s (%s).", action.pk, action.kind)
 
 
 @sensitive_variables("password")
-def provision_mt5(user, login, password, server, request):
-    account = run(create_server_mt5(
-        user.get_full_name(), login, password, server, user.level, request,
-    ))
-    if not account:
-        return None
-
-    remote_id = account["id"]
-    if AccountMt5.objects.filter(id_client_metaapi=remote_id).exists():
-        logger.warning("MetaApi devolvió una referencia MT5 ya vinculada.")
-        return None
-
-    subscriber = run(configure_copyfactory(remote_id))
-    if getattr(subscriber, "status_code", None) == 204:
-        return remote_id
+def provision_mt5(user, login, password, server, request, *, account=None):
+    if user.pk != request.user.pk:
+        raise PermissionDenied
+    kind = Mt5Action.Kind.RECONNECT if account else Mt5Action.Kind.CREATE
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=user.pk)
+        if not user.is_active or not user.subscriber:
+            return False
+        if account:
+            account = AccountMt5.objects.select_for_update().get(pk=account.pk, id_user=user)
+            if account.status != "0" or not account.reconnect or outstanding_mt5(user):
+                return False
+            login, server = account.login, account.server
+            try:
+                password = decrypt_password(account.password)
+            except InvalidToken:
+                logger.warning("Se rechazó una credencial MT5 inválida.")
+                return False
+        elif user.due_payments or AccountMt5.objects.get_account_mt5(user.pk).exists():
+            return False
+        normalized_login = login.lstrip("0")
+        lock_reference("login", normalized_login)
+        login_claim = {"login__regex": f"^0*{normalized_login}$", "server__iexact": server}
+        if (not normalized_login.isascii() or not normalized_login.isdecimal()
+                or AccountMt5.objects.filter(**login_claim).exclude(status=ARCHIVED).exclude(
+                    pk=account.pk if account else None,
+                ).exists()
+                or Mt5Action.objects.filter(**login_claim, finished_at__isnull=True).exists()):
+            return False
+        action = reserve_action(user, kind, account=account, login=login, server=server)
+        if action is None:
+            return False
 
     try:
-        run(delete_server_mt5(remote_id))
+        result = run(create_server_mt5(
+            user.get_full_name(), login, password, server, user.level, request, tag=f"fortuna-{action.pk.hex}",
+        ))
+        if not result or not unique_remote_reference(result["id"], None):
+            report_pending(action)
+            return False
+        remote_id = result["id"]
+        Mt5Action.objects.filter(pk=action.pk).update(remote_id=remote_id)
+        if not result.get("eligible", True):
+            report_pending(action)
+            return False
+        if not run(configure_copyfactory(remote_id)):
+            report_pending(action)
+            return False
+        with transaction.atomic():
+            user = User.objects.select_for_update().get(pk=user.pk)
+            action = Mt5Action.objects.select_for_update().get(pk=action.pk)
+            if action.finished_at or not user.is_active or not user.subscriber:
+                report_pending(action)
+                return False
+            lock_reference("remote", remote_id)
+            if not unique_remote_reference(remote_id, None):
+                report_pending(action)
+                return False
+            if account:
+                account = AccountMt5.objects.select_for_update().get(pk=account.pk)
+                if not same_account(action, account) or not account.reconnect or outstanding_mt5(user):
+                    report_pending(action)
+                    return False
+                account.status = "1"
+                account.reconnect = False
+                account.id_client_metaapi = remote_id
+                account.save(update_fields=["status", "reconnect", "id_client_metaapi"])
+                user.due_payments = False
+                user.save(update_fields=["due_payments"])
+            else:
+                if user.due_payments or AccountMt5.objects.get_account_mt5(user.pk).exists():
+                    report_pending(action)
+                    return False
+                AccountMt5.objects.create_account_mt5(login, password, server, remote_id, "1", False, user)
+            finish_action(action)
+        return True
     except Exception:
-        logger.warning("No se pudo retirar una cuenta MT5 tras fallar su configuración.")
-    return None
+        report_pending(action)
+        return False
 
 
-@sensitive_variables("password")
 def reconnect_mt5_account(account, user, request):
     if account.id_user_id != user.pk or user.pk != request.user.pk:
         raise PermissionDenied
-    if account.status != "0" or not account.reconnect or not user.is_active or not user.subscriber:
-        return False
+    return provision_mt5(user, account.login, None, account.server, request, account=account)
 
-    try:
-        password = decrypt_password(account.password)
-    except InvalidToken:
-        logger.warning("Se rechazó una credencial MT5 inválida.")
-        return False
 
-    remote_id = provision_mt5(user, account.login, password, account.server, request)
+def confirm_removal(action, *, new):
+    if action.kind not in REMOVALS:
+        raise ValueError("La acción no corresponde a un retiro.")
+    remote_id = action.previous_remote_id
     if not remote_id:
+        return action.kind == Mt5Action.Kind.ARCHIVE
+    if not unique_remote_reference(remote_id, action.account_id):
         return False
+    try:
+        if new:
+            run(delete_server_mt5(remote_id, login=action.login, server=action.server))
+            return True
+        if run(remote_account_absent(remote_id)):
+            return True
+    except Exception:
+        pass
+    report_pending(action)
+    return False
 
-    account.status = "1"
-    account.id_client_metaapi = remote_id
-    account.reconnect = False
-    account.save(update_fields=["status", "id_client_metaapi", "reconnect"])
-    user.due_payments = False
-    user.save(update_fields=["due_payments"])
-    return True
 
-
-def archive_mt5_account(account, user):
+def archive_mt5_account(account, user, *, check=None):
     if account.id_user_id != user.pk or not user.is_active:
         raise PermissionDenied
-    if account.status == ARCHIVED:
-        return True
-
-    remote_id = account.id_client_metaapi
-    if remote_id:
-        if AccountMt5.objects.filter(id_client_metaapi=remote_id).exclude(pk=account.pk).exists():
-            logger.warning("Se rechazó el retiro de una referencia MT5 compartida.")
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=user.pk)
+        account = AccountMt5.objects.select_for_update().get(pk=account.pk, id_user=user)
+        if not user.is_active or not user.subscriber or (check and not check(user)):
             return False
-        try:
-            run(delete_server_mt5(remote_id))
-        except Exception:
-            logger.warning("No se pudo confirmar el retiro de la cuenta MT5.")
+        if account.status == ARCHIVED:
+            return True
+        action = pending_actions(user).first()
+        new = action is None
+        if new:
+            if account.id_client_metaapi and not unique_remote_reference(account.id_client_metaapi, account.pk):
+                return False
+            action = reserve_action(user, Mt5Action.Kind.ARCHIVE, account=account)
+        elif action.kind != Mt5Action.Kind.ARCHIVE or not same_account(action, account):
             return False
 
-    account.status = ARCHIVED
-    account.reconnect = False
-    account.save(update_fields=["status", "reconnect"])
+    if not confirm_removal(action, new=new):
+        return False
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=user.pk)
+        action = Mt5Action.objects.select_for_update().get(pk=action.pk)
+        account = AccountMt5.objects.select_for_update().get(pk=account.pk)
+        if action.finished_at:
+            return account.status == ARCHIVED
+        if not same_account(action, account):
+            report_pending(action)
+            return False
+        account.status = ARCHIVED
+        account.reconnect = False
+        account.save(update_fields=["status", "reconnect"])
+        finish_action(action)
     return True

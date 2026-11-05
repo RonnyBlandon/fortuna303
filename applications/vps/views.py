@@ -6,7 +6,7 @@ from .forms import CreateAccountMt5Form
 from django.http import JsonResponse
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.urls import reverse_lazy
-from django.db import connection, transaction
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.decorators import method_decorator
@@ -19,7 +19,7 @@ from applications.users.models import User
 from applications.payments.models import VpsPayment, TraderPayment
 # imortar funciones
 from .functions import trading_history, active_buttons_time
-from .metaapi import archive_mt5_account, provision_mt5, reconnect_mt5_account
+from .metaapi import archive_mt5_account, pending_actions, provision_mt5, reconnect_mt5_account
 from applications.users.function import notification_admin_by_mail, create_mail, send_notice
 
 # Create your views here.
@@ -148,31 +148,10 @@ class CreateAccounMt5View(LoginRequiredMixin, FormView):
         messages.error(self.request, "Revise los datos de la cuenta MT5.")
         return redirect(PANEL_URL)
 
-    @transaction.atomic
     def form_valid(self, form):
-        user = lock_active_user(self.request)
-        if not user.subscriber or user.due_payments or AccountMt5.objects.get_account_mt5(user.pk).exists():
-            messages.error(self.request, "No puede agregar una cuenta MT5 en este momento.")
-            return redirect(PANEL_URL)
-
+        user = self.request.user
         data = form.cleaned_data
-        # Serialize new claims for the same trading login across different owners.
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                [f'fortuna303.mt5.login:{data["login"]}'],
-            )
-        if AccountMt5.objects.filter(
-            login__regex=f'^0*{data["login"]}$', server__iexact=data["server"],
-        ).exclude(status=ARCHIVED).exists():
-            messages.error(self.request, "No se pudo agregar la cuenta MT5.")
-            return redirect(PANEL_URL)
-
-        remote_id = provision_mt5(user, data["login"], data["password"], data["server"], self.request)
-        if remote_id:
-            AccountMt5.objects.create_account_mt5(
-                data["login"], data["password"], data["server"], remote_id, "1", False, user,
-            )
+        if provision_mt5(user, data["login"], data["password"], data["server"], self.request):
             messages.success(self.request, "La cuenta ha sido creada y conectada con éxito.")
         else:
             messages.error(self.request, "La cuenta no se pudo crear.")
@@ -189,13 +168,11 @@ class DeleteAccountMt5View(LoginRequiredMixin, DeleteView):
     def get_queryset(self):
         return AccountMt5.objects.get_account_mt5(self.request.user.pk)
 
-    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        user = lock_active_user(request)
-        account = self.get_object(self.get_queryset().select_for_update())
-        if not user.subscriber or user.due_payments or not active_buttons_time():
-            messages.error(request, "No puede eliminar la cuenta MT5 en este momento.")
-        elif archive_mt5_account(account, user):
+        account = self.get_object()
+        if archive_mt5_account(
+            account, request.user, check=lambda user: not user.due_payments and active_buttons_time(),
+        ):
             messages.success(request, "La cuenta se ha desvinculado con éxito.")
         else:
             messages.error(request, "No se pudo confirmar la desvinculación de la cuenta MT5.")
@@ -205,10 +182,9 @@ class DeleteAccountMt5View(LoginRequiredMixin, DeleteView):
 class ReconnectMt5Account(LoginRequiredMixin, View):
     login_url = LOGIN_URL
 
-    @transaction.atomic
     def post(self, request, pk=None):
-        user = lock_active_user(request)
-        accounts = AccountMt5.objects.get_account_mt5(user.pk).select_for_update()
+        user = request.user
+        accounts = AccountMt5.objects.get_account_mt5(user.pk)
         if pk is None:
             eligible = list(accounts.filter(status="0", reconnect=True)[:2])
             if len(eligible) != 1:
@@ -233,16 +209,19 @@ class UnsubscriberView(LoginRequiredMixin, View):
     login_url = LOGIN_URL
 
     def post(self, request):
-        with transaction.atomic():
-            user = lock_active_user(request)
-            if not user.subscriber:
+        user = request.user
+        if not user.is_active or not user.subscriber:
+            return redirect(PANEL_URL)
+        for account in list(AccountMt5.objects.get_account_mt5(user.pk)):
+            if not archive_mt5_account(account, user):
+                messages.error(request, "No se pudo completar la baja. Puede volver a intentarlo.")
                 return redirect(PANEL_URL)
 
-            accounts = AccountMt5.objects.get_account_mt5(user.pk).select_for_update()
-            for account in accounts:
-                if not archive_mt5_account(account, user):
-                    messages.error(request, "No se pudo completar la baja. Puede volver a intentarlo.")
-                    return redirect(PANEL_URL)
+        with transaction.atomic():
+            user = lock_active_user(request)
+            if (not user.subscriber or pending_actions(user).exists()
+                    or AccountMt5.objects.get_account_mt5(user.pk).exists()):
+                return redirect(PANEL_URL)
 
             user.subscriber = False
             user.save(update_fields=["subscriber"])

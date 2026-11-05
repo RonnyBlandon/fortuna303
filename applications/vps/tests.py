@@ -1,5 +1,4 @@
 from datetime import date, datetime
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -120,7 +119,7 @@ class Mt5AuthorizationTests(TestCase):
         with patch("applications.vps.views.active_buttons_time", return_value=True):
             response = self.client.post(url("delete_account_mt5", second.pk))
         self.assertEqual(response.status_code, 302)
-        self.delete_server_mt5.assert_awaited_once_with("synthetic-second")
+        self.delete_server_mt5.assert_awaited_once_with("synthetic-second", login=second.login, server=second.server)
         second.refresh_from_db()
         self.assertEqual(second.status, ARCHIVED)
         self.assertFalse(AccountMt5.objects.get_account_mt5(self.owner.pk).filter(pk=second.pk).exists())
@@ -146,7 +145,7 @@ class Mt5AuthorizationTests(TestCase):
 
     def test_owned_reconnect_with_legacy_password(self):
         self.create_server_mt5.return_value = {"id": "synthetic-reconnected"}
-        self.configure_copyfactory.return_value = SimpleNamespace(status_code=204)
+        self.configure_copyfactory.return_value = True
         with patch.dict(settings.FORTUNA_SECRETS, {"KEY_TO_ENCRYPT_AND_DECRYPT": KEY}):
             response = self.client.post(url("reconnect_account_mt5_by_id", self.owned.pk))
         self.assertEqual(response.status_code, 302)
@@ -170,7 +169,7 @@ class Mt5AuthorizationTests(TestCase):
     def test_create_uses_session_owner_and_persists_long_unicode_password(self):
         AccountMt5.objects.filter(pk=self.owned.pk).update(status=ARCHIVED)
         self.create_server_mt5.return_value = {"id": "synthetic-new"}
-        self.configure_copyfactory.return_value = SimpleNamespace(status_code=204)
+        self.configure_copyfactory.return_value = True
         long_password = "🔐" * 128
         data = {"id_user": self.other.pk, "login": "1234", "password": long_password, "server": "Demo-A"}
         with patch.dict(settings.FORTUNA_SECRETS, {"KEY_TO_ENCRYPT_AND_DECRYPT": KEY}):
@@ -199,7 +198,9 @@ class Mt5AuthorizationTests(TestCase):
         self.assertEqual(self.client.get(path).status_code, 405)
         self.assertEqual(self.client.post(path, {"id_user": self.other.pk}).status_code, 302)
         self.assertEqual(self.client.post(path).status_code, 302)
-        self.delete_server_mt5.assert_awaited_once_with("synthetic-owned")
+        self.delete_server_mt5.assert_awaited_once_with(
+            "synthetic-owned", login=self.owned.login, server=self.owned.server,
+        )
         self.owner.refresh_from_db()
         self.other.refresh_from_db()
         own_invoice.refresh_from_db()

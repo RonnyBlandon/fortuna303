@@ -85,6 +85,8 @@ USE_I18N = True
 
 USE_TZ = False
 
+WEEKLY_TRADING_CLOSE = None
+
 
 # Static files and the historical primary-key type.
 STATIC_URL = '/static/'
