@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Confirmar baja del plan{% endblock %}
+{% block content %}
+<section class="card" style="max-width:40rem;margin-inline:auto">
+    <p class="eyebrow">Planes adicionales</p>
+    <h1>Confirmar baja</h1>
+    <p>Estás solicitando la baja de <strong>{{ plan.plan_name }}</strong>.</p>
+    <p>Conservarás el acceso hasta el <strong>{{ plan.expiration|date:"d/m/Y" }}</strong>, inclusive. No se generará una nueva renovación. Tu historial de pagos se conserva.</p>
+    <form method="post" action="{% url 'vps_app:cancel_additional_plan' plan.plan_type %}" class="actions">
+        {% csrf_token %}
+        <button type="submit" class="button-delete">Confirmar baja</button>
+        <a href="{% url 'vps_app:additional_plans' %}">Volver</a>
+    </form>
+</section>
+{% endblock %}

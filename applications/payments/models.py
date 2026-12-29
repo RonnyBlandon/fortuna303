@@ -185,3 +185,23 @@ class PaymentAttempt(models.Model):
                 name="payment_attempt_result_consistent",
             ),
         ]
+
+
+
+class PlanCancellation(models.Model):
+    """Baja solicitada para un período ya pagado, sin modificar su factura."""
+    class Plan(models.TextChoices):
+        START = "inicio", "Paquete Inicio"
+        ELEVATE = "elevate", "Paquete Elevate"
+        STOCK = "stock", "Paquete Anual"
+
+    user = models.ForeignKey(User, on_delete=models.PROTECT)
+    plan = models.CharField(max_length=7, choices=Plan)
+    paid_payment_id = models.PositiveBigIntegerField()
+    ends_on = models.DateField()
+    requested_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "plan", "paid_payment_id"], name="plan_cancellation_once_per_payment")
+        ]

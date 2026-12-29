@@ -16,20 +16,22 @@
             <tbody>
                 {% for payment in page %}
                 <tr>
-                    <td>#{{ payment.id }}</td>
+                    <td>{% if payment.id %}#{{ payment.id }}{% else %}—{% endif %}</td>
                     {% if not renewal %}<td>{{ payment.plan_type }}</td>{% endif %}
                     <td>{{ payment.created_date|date:"d M Y" }}</td>
-                    <td>{{ payment.expiration|date:"d M Y" }}</td>
+                    <td>{{ payment.expiration|date:"d M Y"|default:"—" }}</td>
                     <td>{{ payment.total|floatformat:2 }} USD</td>
                     <td>
-                        {% if payment.status == 'Pagar' %}
+                        {% if payment.attempt_url %}
+                        <a class="status-pill{% if payment.status == 'Pagado' %} paid{% elif payment.status == 'Cancelado' or payment.status == 'Rechazado' or payment.status == 'Error' or payment.status == 'Cerrado' %} closed{% elif payment.attempt_url %} pending{% endif %}" href="{{ payment.attempt_url }}">{{ payment.status }}</a>
+                        {% elif payment.status == 'Pagar' %}
                         {% if renewal %}
                         <a class="btn-pay" href="{% url 'payments_app:payment_renewal' renewal payment.id %}">Pagar</a>
                         {% else %}
                         <a class="btn-pay" href="{% url 'payments_app:payment_renewal' payment.renewal payment.id %}">Pagar</a>
                         {% endif %}
                         {% else %}
-                        <span class="status-pill{% if payment.status == 'Pagado' %} paid{% endif %}">{{ payment.status }}</span>
+                        <span class="status-pill{% if payment.status == 'Pagado' %} paid{% elif payment.status == 'Cancelado' or payment.status == 'Rechazado' or payment.status == 'Error' or payment.status == 'Cerrado' %} closed{% elif payment.attempt_url %} pending{% endif %}">{{ payment.status }}</span>
                         {% endif %}
                     </td>
                     <td>{{ payment.payment_method|default:"—" }}</td>

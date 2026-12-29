@@ -105,7 +105,7 @@ class PayPalOrders:
                     if (issues and len(issues) == len(error["details"])
                             and all(issue in CREATE_VALIDATION_ERRORS for issue in issues)):
                         raise CheckoutNotCreated("invalid")
-                raise ProviderResponseError("pending")
+                raise ProviderResponseError("provider_error")
             data = response.json()
         except (requests.RequestException, ValueError) as error:
             raise ProviderUnavailable("No se pudo obtener una respuesta válida de PayPal.") from error

@@ -18,21 +18,30 @@ def send_notice(send, *args):
         return 0
 
 
-def notification_admin_by_mail(affair: str, message: str, *, payment_buyer=None, payment_context=None):
+def notification_admin_by_mail(affair: str, message: str, *, payment_buyer=None, payment_context=None,
+                               subscription_buyer=None, subscription_context=None):
+    if ((payment_context is not None and subscription_context is not None)
+            or (payment_buyer is not None and subscription_buyer is not None)):
+        raise ValueError("Un aviso debe corresponder a un solo evento.")
+    buyer = payment_buyer or subscription_buyer
     def build(address, recipient):
-        if payment_context is None:
+        if payment_context is None and subscription_context is None:
             return EmailMessage(affair, message, address, [recipient])
-        html = get_template("payments/admin-payment.html").render(payment_context)
+        template = "payments/admin-payment.html" if payment_context is not None else "vps/notify-unsubscribe.html"
+        html = get_template(template).render(payment_context if payment_context is not None else subscription_context)
         notice = EmailMultiAlternatives(affair, message, address, [recipient])
         notice.attach_alternative(html, "text/html")
         attach_payment_logo(notice)
         return notice
     if settings.MANUAL_SANDBOX and settings.MANUAL_SMTP_RECIPIENTS:
-        if (settings.PAYMENT_ENVIRONMENT == "sandbox" and payment_buyer and
-                payment_buyer.casefold() in settings.MANUAL_SMTP_RECIPIENTS):
+        if (settings.PAYMENT_ENVIRONMENT == "sandbox" and buyer and
+                buyer.casefold() in settings.MANUAL_SMTP_RECIPIENTS):
             address = settings.MANUAL_SMTP_USER
             notice = build(address, address)
-            notice.local_payment_admin_buyer = payment_buyer.casefold()
+            if subscription_buyer:
+                notice.local_subscription_admin_buyer = buyer.casefold()
+            else:
+                notice.local_payment_admin_buyer = buyer.casefold()
             return notice.send()
         address = "fortuna@example.invalid"
         return EmailMessage(affair, message, address, [address]).send(using="local_console")

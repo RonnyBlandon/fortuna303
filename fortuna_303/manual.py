@@ -158,6 +158,11 @@ class RestrictedSMTPBackend(EmailBackend):
                         for name in mail.extra_headers)):
                 return False
             source = getattr(mail, "local_payment_admin_buyer", None)
+            subscription_source = getattr(mail, "local_subscription_admin_buyer", None)
+            if source is not None and subscription_source is not None:
+                return False
+            if source is None:
+                source = subscription_source
             if source is not None:
                 return (settings.MANUAL_SANDBOX and settings.PAYMENT_ENVIRONMENT == "sandbox"
                         and source in allowed and mail.to == [settings.MANUAL_SMTP_USER]

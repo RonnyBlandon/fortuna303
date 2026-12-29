@@ -213,8 +213,13 @@ class Mt5AuthorizationTests(TestCase):
         other_invoice = VpsPayment.objects.create(id_user=self.other, **invoice)
         path = url("unsubscribe")
         self.assertEqual(self.client.get(path).status_code, 405)
-        self.assertEqual(self.client.post(path, {"id_user": self.other.pk}).status_code, 302)
-        self.assertEqual(self.client.post(path).status_code, 302)
+        with patch("applications.vps.views.notify_subscription_cancelled") as notify:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(path, {"id_user": self.other.pk}).status_code, 302)
+                self.assertEqual(self.client.post(path).status_code, 302)
+            notify.assert_called_once()
+            self.assertEqual(notify.call_args.args[0].pk, self.owner.pk)
+            self.assertEqual(notify.call_args.args[1], "VPS + Copytrading")
         self.delete_server_mt5.assert_awaited_once_with(
             "synthetic-owned", login=self.owned.login, server=self.owned.server,
         )

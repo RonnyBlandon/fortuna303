@@ -13,7 +13,7 @@ from .checkout import (
     OBLIGATION_REVIEW, financial_review_query,
 )
 from .environment import PaymentEnvironment, buyer_allowed, can_use_transaction, payment_environment
-from .models import PaymentAttempt, VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment
+from .models import PaymentAttempt, VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment, PlanCancellation
 from .notifications import invoice_mail
 from .protocol import TraderPaymentOwnershipConflict
 from .recovery import recover_attempt
@@ -231,6 +231,22 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
             level = messages.WARNING
         self.log_change(request, attempt, message)
         self.message_user(request, message, level=level)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PlanCancellation)
+class PlanCancellationAdmin(admin.ModelAdmin):
+    list_display = ("user", "plan", "ends_on", "requested_at", "paid_payment_id")
+    list_filter = ("plan", "ends_on")
+    readonly_fields = ("user", "plan", "ends_on", "requested_at", "paid_payment_id")
 
     def has_add_permission(self, request):
         return False

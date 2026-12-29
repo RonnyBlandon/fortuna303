@@ -66,7 +66,7 @@ class PaymentLifecycleTests(TestCase):
             self.post("payment_status", attempt)
         self.assertFalse(any(call.args[1].endswith("/capture") for call in api.call_args_list))
         attempt.refresh_from_db()
-        self.assertEqual(attempt.status, "open")
+        self.assertEqual(attempt.status, "closed")
 
     def test_terminal_paypal_funding_decline_differs_from_approved_without_capture(self):
         attempt = make_attempt(self.user, "paypal")
@@ -99,8 +99,7 @@ class PaymentLifecycleTests(TestCase):
             return_cycles=3, return_started_at=timezone.now() - timedelta(minutes=1),
         )
         page = self.client.get(local_url("payment_cancel", attempt))
-        self.assertContains(page, "Solicitar cancelación")
-        self.assertNotContains(page, 'id="payment-reconciliation"')
+        self.assertContains(page, 'id="payment-reconciliation"')
         other_tab = Client()
         other_tab.force_login(self.user)
         with patch("requests.Session.request", side_effect=requests.Timeout("private")) as api:
@@ -117,7 +116,7 @@ class PaymentLifecycleTests(TestCase):
         attempt = make_attempt(self.user, "paypal")
         with patch("requests.Session.request", side_effect=requests.Timeout("private")) as api:
             page = self.client.post(local_url("payment_cancel", attempt), {"manual": "1"}, follow=True)
-        self.assertContains(page, "Pago pendiente de confirmación")
+        self.assertContains(page, "Error temporal de comunicación")
         self.assertNotContains(page, 'id="payment-reconciliation"')
         api.assert_called_once()
         attempt.refresh_from_db()
@@ -155,12 +154,12 @@ class PaymentLifecycleTests(TestCase):
             self.assertEqual((attempt.status, attempt.return_outcome), ("open", outcome))
             self.assertNotContains(self.client.get(pending_status_url(attempt)), "Continuar con")
 
-    def test_cancelled_approved_order_without_link_stays_pending_until_void(self):
+    def test_cancelled_approved_order_without_capture_is_closed(self):
         attempt = make_attempt(self.user, "paypal")
         approved = response({**paypal_order(attempt), "links": []})
         with patch("requests.Session.request", side_effect=[oauth(), approved, oauth(), approved]) as api:
-            self.assertEqual(self.post("payment_cancel", attempt).json()["outcome"], "cancel_review")
-            self.assertEqual(recover_attempt(attempt), "cancel_review")
+            self.assertEqual(self.post("payment_cancel", attempt).json()["outcome"], "cancelled")
+            self.assertEqual(recover_attempt(attempt), "cancelled")
         self.assertEqual([call.args[0] for call in api.call_args_list], ["POST", "GET", "POST", "GET"])
         self.assertNotContains(self.client.get(pending_status_url(attempt)), "Continuar con")
         PaymentAttempt.objects.filter(pk=attempt.pk).update(recovery_checked_at=timezone.now() - timedelta(minutes=1))
@@ -170,7 +169,7 @@ class PaymentLifecycleTests(TestCase):
     def test_isolated_paypal_not_found_does_not_release_the_obligation(self):
         attempt = make_attempt(self.user, "paypal")
         with patch("requests.Session.request", side_effect=[oauth(), response({"name": "RESOURCE_NOT_FOUND"}, 404)]):
-            self.assertEqual(self.post("payment_cancel", attempt).json()["outcome"], "pending")
+            self.assertEqual(self.post("payment_cancel", attempt).json()["outcome"], "provider_error")
         self.assertEqual(start_checkout(self.user.pk, "first-payment", "", None),
                          ("open", pending_status_url(attempt)))
         self.assertFalse(VpsPayment.objects.exists())

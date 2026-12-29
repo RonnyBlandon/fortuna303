@@ -3,5 +3,5 @@
 .payments-list .card h2 { font-size: 1.5rem; margin-bottom: 1.5rem; }
 .data-table .reference { min-width: 9rem; overflow-wrap: anywhere; }
 .payments-list .btn-pay { padding: .35rem 1rem; min-height: 2.4rem; }
-.payment-attempts { padding: 0; margin: 0; list-style: none; }
-.payment-attempts li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: 1rem 0; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.data-table a.status-pill { text-decoration: underline; text-underline-offset: .2em; }
+.data-table .status-pill.closed { color: #ffcbc6; background: #593c38; }

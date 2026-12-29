@@ -6,10 +6,10 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.generic import TemplateView, View
@@ -51,106 +51,105 @@ class PaymentsView(LoginRequiredMixin, TemplateView):
         return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
-        context = super(PaymentsView, self).get_context_data(**kwargs)
-        id_user = self.request.user.id
+        context = super().get_context_data(**kwargs)
+        user_id = self.request.user.id
+        attempts = list(PaymentAttempt.objects.filter(user_id=user_id).order_by("-created_at", "-pk"))
+        vps = VpsPayment.objects.vps_payments_by_user(user_id)
+        trader = TraderPayment.objects.trader_payments_by_user(user_id)
+        forex = ForexPlanPayment.objects.forex_payments_by_user(user_id)
+        stock = StockPlanPayment.objects.stock_payments_by_user(user_id)
 
-        vps_payment = VpsPayment.objects.vps_payments_by_user(id_user)
-        paginator1 = Paginator(vps_payment, 10)
-        page = self.request.GET.get('page') or self.request.GET.get('vps_page')
-        context['vps_payments'] = paginator1.get_page(page)
-        context['vps_payments_pages'] = paginator1.num_pages
+        groups = (
+            ("vps", payment_rows(vps, attempts, "renewal-vps", "first-payment"), "page", "vps_page"),
+            ("trader", payment_rows(trader, attempts, "renewal-trader"), "page2", "management_page"),
+            ("additional", payment_rows(forex, attempts, "renewal-forex", "forex-plan")
+             + payment_rows(stock, attempts, "renewal-stock", "stock-plan"), "page3", "plans_page"),
+        )
+        for name, rows, legacy_param, page_param in groups:
+            rows.sort(key=lambda row: (row["created_date"], row["id"] or 0), reverse=True)
+            paginator = Paginator(rows, 10)
+            context[f"{name}_payments"] = paginator.get_page(self.request.GET.get(legacy_param) or self.request.GET.get(page_param))
+            context[f"{name}_payments_pages"] = paginator.num_pages
 
-        trader_payment = TraderPayment.objects.trader_payments_by_user(id_user)
-        paginator2 = Paginator(trader_payment, 10)
-        page2 = self.request.GET.get('page2') or self.request.GET.get('management_page')
-        context['trader_payments'] = paginator2.get_page(page2)
-        context['trader_payments_pages'] = paginator2.num_pages
-
-        forex_payments = ForexPlanPayment.objects.forex_payments_by_user(id_user)
-        stock_payments = StockPlanPayment.objects.stock_payments_by_user(id_user)
-
-        additional_payments = []
-        for payment in forex_payments:
-            additional_payments.append({
-                'id': payment.id,
-                'plan_type': payment.get_plan_type_display(),
-                'created_date': payment.created_date,
-                'expiration': payment.expiration,
-                'total': payment.total,
-                'status': payment.status,
-                'transaction_id': payment.transaction_id,
-                'payment_method': payment.get_payment_method_display(),
-                'renewal': 'renewal-forex',
-                'payment_type': 'forex'
-            })
-        for payment in stock_payments:
-            additional_payments.append({
-                'id': payment.id,
-                'plan_type': 'Paquete Anual',
-                'created_date': payment.created_date,
-                'expiration': payment.expiration,
-                'total': payment.total,
-                'status': payment.status,
-                'transaction_id': payment.transaction_id,
-                'payment_method': payment.get_payment_method_display(),
-                'renewal': 'renewal-stock',
-                'payment_type': 'stock'
-            })
-
-        additional_payments.sort(key=lambda x: x['created_date'], reverse=True)
-        paginator3 = Paginator(additional_payments, 10)
-        page3 = self.request.GET.get('page3') or self.request.GET.get('plans_page')
-        context['additional_payments'] = paginator3.get_page(page3)
-        context['additional_payments_pages'] = paginator3.num_pages
-        attempts = PaymentAttempt.objects.filter(user_id=id_user)
-        context['attempts'] = attempts.order_by("-created_at", "-pk")[:10]
-        context['pending_vps_checkout'] = attempts.filter(
-            service="first-payment", target_payment_id=0,
-        ).filter(financial_review_query() | Q(status=PaymentAttempt.Status.OPEN)).first()
-        context['checkout_cancelled'] = self.request.GET.get("checkout") == "cancelled"
-
+        context["pending_vps_checkout"] = next((
+            attempt for attempt in attempts if attempt.service == "first-payment"
+            and not attempt.target_payment_id and (attempt.financial_review or attempt.status == PaymentAttempt.Status.OPEN)
+        ), None)
+        context["checkout_cancelled"] = self.request.GET.get("checkout") == "cancelled"
         return context
 
     def render_to_response(self, context, **response_kwargs):
-        if self.request.GET.get('page'):
-            data = list(context['vps_payments'].object_list.values())
-            for register in data:
-                register.pop('id_user_id')
-                register.pop('transaction_id')
-                register.pop('payment_method')
-            return JsonResponse({'vps_payments': data, 'total_pages': context['vps_payments_pages']})
+        for param, group in (("page", "vps"), ("page2", "trader"), ("page3", "additional")):
+            if self.request.GET.get(param):
+                key = f"{group}_payments"
+                fields = ("id", "created_date", "expiration", "total", "status", "plan_type", "payment_type")
+                data = [{field: row[field] for field in fields if field in row} for row in context[key]]
+                return JsonResponse({key: data, "total_pages": context[f"{key}_pages"]})
+        return super().render_to_response(context, **response_kwargs)
 
-        elif self.request.GET.get('page2'):
-            data = list(context['trader_payments'].object_list.values())
-            for register in data:
-                register.pop('id_user_id')
-                register.pop('transaction_id')
-                register.pop('payment_method')
-            return JsonResponse({'trader_payments': data, 'total_pages': context['trader_payments_pages']})
 
-        elif self.request.GET.get('page3'):
-            data = []
-            for payment in context['additional_payments'].object_list:
-                data.append({
-                    'id': payment['id'],
-                    'plan_type': payment['plan_type'],
-                    'created_date': str(payment['created_date']),
-                    'expiration': str(payment['expiration']),
-                    'total': str(payment['total']),
-                    'status': payment['status'],
-                    'payment_type': payment['payment_type']
-                })
-            return JsonResponse({'additional_payments': data, 'total_pages': context['additional_payments_pages']})
-        
-        else:
-            response_kwargs.setdefault('content_type', self.content_type)
-            return self.response_class(
-                request=self.request,
-                template=self.get_template_names(),
-                context=context,
-                using=self.template_engine,
-                **response_kwargs
-            )
+def attempt_label(attempt):
+    if attempt.financial_review:
+        return "En revisión"
+    if attempt.status == PaymentAttempt.Status.PAID:
+        return "Pagado"
+    outcome = buyer_outcome(attempt, review=False)
+    if attempt.status == PaymentAttempt.Status.CLOSED:
+        if outcome == "cancelled":
+            return "Cancelado"
+        if outcome in {"rejected", "insufficient_funds", "card_declined", "expired_card", "invalid_method"}:
+            return "Rechazado"
+        return "Error" if outcome != "closed" else "Cerrado"
+    if attempt.buyer_disposition == PaymentAttempt.BuyerDisposition.CANCELLED:
+        return "Cancelación solicitada"
+    if attempt.buyer_disposition == PaymentAttempt.BuyerDisposition.FUNDING_DECLINED:
+        return "Rechazado · En revisión"
+    if outcome in {"temporary_error", "provider_server", "provider_error", "authentication_error", "internal_error", "invalid", "creation_unknown"}:
+        return "Error · En revisión"
+    if outcome == CAPTURE_PENDING:
+        return "Pendiente en PayPal"
+    if outcome in {CAPTURE_REVIEW, OBLIGATION_REVIEW, LEGACY_REVIEW, ENVIRONMENT_REVIEW, RETIRED_PROVIDER_REVIEW}:
+        return "En revisión"
+    return "Por confirmar"
+
+
+def payment_rows(payments, attempts, renewal, initial=None):
+    """Combine real invoices and non-invoiced attempts without inventing invoices."""
+    relevant = [a for a in attempts if a.service in {renewal, initial}]
+    rows = []
+    attached = set()
+    for payment in payments:
+        plan = (payment.get_plan_type_display() if isinstance(payment, ForexPlanPayment)
+                else "Paquete Anual" if isinstance(payment, StockPlanPayment) else "")
+        kind = "forex" if isinstance(payment, ForexPlanPayment) else "stock" if isinstance(payment, StockPlanPayment) else ""
+        row = dict(id=payment.pk, plan_type=plan, payment_type=kind, created_date=payment.created_date,
+                   expiration=payment.expiration, total=payment.total, status=payment.status,
+                   transaction_id=payment.transaction_id, payment_method=payment.get_payment_method_display(),
+                   renewal=renewal)
+        linked = [a for a in relevant if a.fulfilled_payment_id == payment.pk
+                  and a.status == PaymentAttempt.Status.PAID]
+        if payment.status == "Pagar":
+            linked = [a for a in relevant if a.service == renewal and a.target_payment_id == payment.pk]
+            linked.sort(key=lambda a: not (a.financial_review or a.status == PaymentAttempt.Status.OPEN))
+        if linked:
+            chosen = linked[0]
+            row["attempt_url"] = pending_status_url(chosen)
+            row["status"] = ("Pagado · En revisión" if payment.status == "Pagado" and chosen.financial_review
+                             else attempt_label(chosen) if payment.status == "Pagar" else payment.status)
+            row["payment_method"] = row["payment_method"] or chosen.get_provider_display()
+            attached.update(a.pk for a in linked)
+        rows.append(row)
+    for attempt in relevant:
+        if attempt.pk in attached or attempt.status == PaymentAttempt.Status.PAID:
+            continue
+        plan = (dict(ForexPlanPayment._meta.get_field("plan_type").choices).get(attempt.plan, attempt.plan)
+                if attempt.service in {"forex-plan", "renewal-forex"}
+                else "Paquete Anual" if attempt.service in {"stock-plan", "renewal-stock"} else "")
+        rows.append(dict(id=None, plan_type=plan, created_date=(timezone.localtime(attempt.created_at) if timezone.is_aware(attempt.created_at) else attempt.created_at).date(),
+                         expiration=attempt.target_expiration, total=attempt.amount, status=attempt_label(attempt),
+                         payment_method=attempt.get_provider_display(), transaction_id=attempt.transaction_id,
+                         attempt_url=pending_status_url(attempt), renewal=renewal))
+    return rows
 
 
 class PaymentFormView(LoginRequiredMixin, TemplateView):
@@ -242,10 +241,11 @@ RETURN_MESSAGES = {
     "temporary_error": "Error temporal de comunicación con el proveedor.",
     "authentication_error": "El proveedor rechazó la autenticación de Fortuna303.",
     "provider_server": "El proveedor informó un error interno de su servidor.",
+    "provider_error": "PayPal devolvió un error. Comprueba el resultado antes de intentar otro pago.",
     "internal_error": "Ocurrió un error interno al procesar el pago.",
     "not_created": "No se abrió una orden de pago. Puedes volver a realizar la compra.",
     "creation_unknown": "No se pudo confirmar la apertura del pago. El intento requiere conciliación.",
-    "cancel_review": "El proveedor todavía no confirma el cierre del intento.",
+    "cancel_review": "Cancelación solicitada. No se realizará otro cobro automático. Se debe revisar si hubo una captura previa.",
     "resume_unavailable": "El proveedor ya no ofrece un enlace para continuar. Solicita una revisión de este intento.",
     "paypal_not_approved": "PayPal todavía no confirma la aprobación de esta orden. Si ya la aprobaste, consulta con soporte.",
     CAPTURE_PENDING: "PayPal informó una captura pendiente. La confirmación se actualizará cuando el proveedor resuelva el pago.",
@@ -272,9 +272,12 @@ INVOICE_MODELS = {
 def status_message(attempt, outcome):
     message = RETURN_MESSAGES[outcome]
     if attempt.status == PaymentAttempt.Status.OPEN:
-        if outcome != "pending":
-            message = f"{message} {RETURN_MESSAGES['pending']}"
-        message += " Hay un intento activo para este servicio y período."
+        if outcome == "pending" and attempt.buyer_disposition == PaymentAttempt.BuyerDisposition.CANCELLED:
+            message = RETURN_MESSAGES["cancel_review"]
+        elif outcome not in {"pending", CAPTURE_PENDING, RESUME}:
+            message += " La comprobación automática terminó."
+        elif outcome == "pending":
+            message += " Puedes consultar el estado más tarde."
         if outcome not in {FINANCIAL_CONFLICT, LEGACY_REVIEW, OBLIGATION_REVIEW, RETIRED_PROVIDER_REVIEW,
                            ENVIRONMENT_REVIEW, CAPTURE_PENDING, CAPTURE_REVIEW}:
             disposition = attempt.buyer_disposition
@@ -329,13 +332,16 @@ class PaymentStatusView(LoginRequiredMixin, TemplateView):
             can_resume=resumable,
             can_finalize=not review and self.reconciliation_route != "payments_app:payment_cancel"
             and can_finalize_paypal(attempt),
-            can_cancel=self.reconciliation_route == "payments_app:payment_cancel"
-            and can_request_cancellation(attempt) and not auto_process,
+            can_cancel=can_request_cancellation(attempt) and not auto_process
+            and (self.reconciliation_route == "payments_app:payment_cancel"
+                 or attempt.buyer_disposition == PaymentAttempt.BuyerDisposition.CANCELLED),
             can_purchase_again=not review and self.can_purchase_again(attempt),
             financial_review=bool(review),
-            status_message=status_message(attempt, "pending" if outcome == RESUME and not resumable else outcome),
-            return_wait_ms=RETURN_SECONDS * 1000, pending_message=status_message(attempt, "pending"),
-            processing_message=RETURN_MESSAGES["processing"],
+            status_message=("Cancelando el pago…" if auto_process and self.reconciliation_route == "payments_app:payment_cancel"
+                            else status_message(attempt, "pending" if outcome == RESUME and not resumable else outcome)),
+            return_wait_ms=RETURN_SECONDS * 1000, pending_message=(RETURN_MESSAGES["cancel_review"] if self.reconciliation_route == "payments_app:payment_cancel"
+                             else status_message(attempt, "pending")),
+            processing_message=("Cancelando el pago…" if self.reconciliation_route == "payments_app:payment_cancel" else RETURN_MESSAGES["processing"]),
             invoice=self.invoice(attempt), **kwargs,
         )
 
@@ -371,7 +377,8 @@ class PaymentStatusView(LoginRequiredMixin, TemplateView):
             result = {"outcome": outcome, "message": message, "retry": retry}
             if outcome == "paid":
                 result["url"] = url
-            elif outcome == RESUME or (attempt.status == PaymentAttempt.Status.CLOSED and not attempt.financial_review):
+            elif (self.reconciliation_route == "payments_app:payment_cancel" and outcome not in {"busy", "cooldown"}
+                  or outcome == RESUME or (attempt.status == PaymentAttempt.Status.CLOSED and not attempt.financial_review)):
                 result["url"] = pending_status_url(attempt)
             elif not retry and outcome in RETURN_RETRYABLE and can_finalize_paypal(attempt):
                 result["url"] = pending_status_url(attempt)

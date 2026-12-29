@@ -58,10 +58,12 @@ class RecoveryConsistencyTests(TestCase):
     def test_exhausted_paypal_resume_offers_explicit_finalization_after_remote_approval(self):
         attempt = make_attempt(self.user, "paypal")
         attempt.buyer_disposition = PaymentAttempt.BuyerDisposition.CANCELLED
+        attempt.capture_tracking = PaymentAttempt.CaptureTracking.REQUESTED
+        attempt.capture_requested_at = timezone.now()
         attempt.return_cycles = 3
         attempt.return_started_at = timezone.now() - timedelta(minutes=1)
         attempt.return_outcome = "resume_checkout"
-        attempt.save(update_fields=["buyer_disposition", "return_cycles", "return_started_at", "return_outcome"])
+        attempt.save(update_fields=["buyer_disposition", "return_cycles", "return_started_at", "return_outcome", "capture_tracking", "capture_requested_at"])
         with patch("requests.Session.request", side_effect=[
             oauth(), response(paypal_order(attempt, "PAYER_ACTION_REQUIRED")),
             oauth(), response(paypal_order(attempt)),
@@ -132,7 +134,7 @@ class RecoveryConsistencyTests(TestCase):
             oauth(), approved, requests.Timeout(), approved,
             oauth(), response(paypal_order(attempt, "COMPLETED", "COMPLETED")),
         ]) as api:
-            self.assertTrue(self.status(attempt)["retry"])
+            self.assertFalse(self.status(attempt)["retry"])
             self.assertEqual(self.client.post(local_url("payment_cancel", attempt), {"manual": "1"},
                                               HTTP_ACCEPT="application/json").json()["outcome"], "resume_checkout")
             self.client.post(local_url("payment_resume", attempt))

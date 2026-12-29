@@ -168,7 +168,7 @@ def bind_order(attempt, order_id):
     attempt.return_outcome = current.return_outcome
 
 
-def record_result(attempt, result, reference, *, reason=""):
+def record_result(attempt, result, reference, *, reason="", local_cancel=False):
     if attempt.provider != ACTIVE_PROVIDER:
         raise InvalidPayment("Este proveedor solo se conserva en el historial.")
     require_attempt_environment(attempt)
@@ -197,8 +197,20 @@ def record_result(attempt, result, reference, *, reason=""):
                 return FINANCIAL_CONFLICT
             if current.status == PaymentAttempt.Status.PAID:
                 return current.status
+            if local_cancel and (
+                current.capture_tracking != CAPTURE.READY or current.capture_requested_at is not None
+                or current.buyer_disposition != DISPOSITION.CANCELLED
+            ):
+                return current.status
             if current.status == PaymentAttempt.Status.CLOSED:
                 if result == PaymentAttempt.Status.OPEN:
+                    # An abandoned PayPal order may remain CREATED or APPROVED.
+                    # No capture can be sent by this application after local closure.
+                    # Pending/paid captures still trigger financial review.
+                    if (current.return_outcome == "cancelled" and current.buyer_disposition == DISPOSITION.CANCELLED
+                            and current.capture_tracking == CAPTURE.READY and current.capture_requested_at is None
+                            and not reason):
+                        return current.status
                     current.buyer_disposition = LEGACY_REVIEW
                     current.save(update_fields=["buyer_disposition"])
                     return LEGACY_REVIEW
@@ -565,7 +577,7 @@ def reconcile_return(attempt):
         update_open_outcome(attempt, "pending" if outcome == OBLIGATION_REVIEW else outcome)
         review = outcome == OBLIGATION_REVIEW or blocking_review(attempt)
         retry = (
-            attempt.status == PaymentAttempt.Status.OPEN and outcome in RETURN_RETRYABLE
+            attempt.status == PaymentAttempt.Status.OPEN and outcome in {"pending", CAPTURE_PENDING}
             and not review and not attempt.buyer_disposition
             and attempt.return_cycles < RETURN_CYCLES and monotonic() < deadline
         )

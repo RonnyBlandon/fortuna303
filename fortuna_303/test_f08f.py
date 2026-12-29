@@ -49,11 +49,11 @@ class PaymentReturnBudgetTests(TestCase):
         url = status_url(attempt)
         self.assertContains(self.client.get(url), 'data-wait-ms="15000"')
         with patch("requests.Session.request", side_effect=requests.Timeout("private")) as api:
-            for expected in (True, True, False, False, False):
+            for expected in (False, False, False, False, False):
                 result = self.post_return(attempt)
                 self.assertEqual(result["outcome"], "temporary_error")
                 self.assertEqual(result["retry"], expected)
-                self.assertIn("pendiente de confirmación", result["message"])
+                self.assertIn("comprobación automática terminó", result["message"])
                 self.assertNotIn("private", result["message"])
                 self.assertNotContains(self.client.get(url), "payment-return.js")
         self.assertEqual(api.call_count, 3)
@@ -170,7 +170,7 @@ class PaymentReturnBudgetTests(TestCase):
             oauth(), approved, requests.Timeout(), response({}, 503),
         ]) as api:
             result = self.post_return(attempt)
-        self.assertEqual((result["outcome"], result["retry"]), ("provider_server", True))
+        self.assertEqual((result["outcome"], result["retry"]), ("provider_server", False))
         self.assertIn("error interno de su servidor", result["message"])
         self.assertEqual(api.call_args_list[-1].args[0], "GET")
         for call in api.call_args_list:
@@ -186,8 +186,8 @@ class PaymentReturnBudgetTests(TestCase):
             approved,
         ]):
             result = self.post_return(attempt)
-        self.assertEqual((result["outcome"], result["retry"]), ("pending", True))
-        self.assertIn("pendiente de confirmación", result["message"])
+        self.assertEqual((result["outcome"], result["retry"]), ("provider_error", False))
+        self.assertIn("PayPal devolvió un error", result["message"])
         self.assertNotIn("private", result["message"])
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, "open")

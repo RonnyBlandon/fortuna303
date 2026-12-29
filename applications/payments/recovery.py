@@ -12,7 +12,7 @@ from .checkout import (
     OBLIGATION_REVIEW,
     PAYPAL_RESUME_REVIEW, RETURN_CYCLES, RETURN_SECONDS, authorize_creation, bind_order, blocking_review, buyer_outcome,
     can_finalize_paypal, capture_can_send, close_uncreated, creation_marker, provider_error_outcome, reconcile_paypal,
-    reconciliation_lock, return_outcome, settle_paypal, update_open_outcome, verify_target,
+    reconciliation_lock, record_result, return_outcome, settle_paypal, update_open_outcome, verify_target,
 )
 from .models import PaymentAttempt
 from .paypal import PayPalOrders
@@ -35,10 +35,7 @@ def can_request_cancellation(attempt):
 
 def can_cancel_return(attempt):
     return (
-        can_request_cancellation(attempt) and attempt.return_cycles < RETURN_CYCLES
-        and attempt.cancellation_checked_at is None
-        and (attempt.return_started_at is None
-             or timezone.now() - attempt.return_started_at < timedelta(seconds=RETURN_SECONDS))
+        can_request_cancellation(attempt) and attempt.cancellation_checked_at is None
     )
 
 
@@ -68,7 +65,7 @@ def cancel_return(attempt, *, explicit=False):
         elif not can_cancel_return(attempt):
             return return_outcome(attempt)
         else:
-            attempt.return_cycles += 1
+            attempt.return_cycles = min(attempt.return_cycles + 1, RETURN_CYCLES)
         attempt.cancellation_checked_at = now
         if attempt.buyer_disposition not in PAYPAL_RESUME_REVIEW:
             attempt.buyer_disposition = DISPOSITION.CANCELLED
@@ -78,6 +75,11 @@ def cancel_return(attempt, *, explicit=False):
                 order = paypal.order(attempt)
                 unit = paypal.validate_order(attempt, order)
                 state, _ = settle_paypal(attempt, paypal, order, unit)
+                # Only close locally if the validated provider order has no capture
+                # and this application has never sent a capture request. A late
+                # payment notification remains subject to financial conflict checks.
+                if state == OPEN and can_close_cancelled(attempt, paypal.has_captures(unit)):
+                    state = record_result(attempt, PaymentAttempt.Status.CLOSED, None, reason="cancelled", local_cancel=True)
                 store_observation(attempt, state, paypal_resume_url(attempt, paypal, order, unit) if state == OPEN else None,
                                   pending="cancel_review")
         except InvalidPayment:
@@ -90,8 +92,18 @@ def cancel_return(attempt, *, explicit=False):
         return buyer_outcome(attempt, review=attempt.status == OPEN and blocking_review(attempt))
 
 
+def can_close_cancelled(attempt, has_captures):
+    return (
+        attempt.buyer_disposition == DISPOSITION.CANCELLED
+        and attempt.capture_tracking == CAPTURE.READY
+        and attempt.capture_requested_at is None
+        and not has_captures
+    )
+
+
 def paypal_resume_url(attempt, paypal, order, unit):
-    if attempt.buyer_disposition in {"", DISPOSITION.CANCELLED} and capture_can_send(attempt):
+    if (attempt.buyer_disposition == "" or (attempt.buyer_disposition == DISPOSITION.CANCELLED
+            and not can_close_cancelled(attempt, False))) and capture_can_send(attempt):
         return paypal.resume_url(order, unit)
     return None
 
@@ -100,7 +112,8 @@ def can_resume(attempt):
     return (
         attempt.provider == ACTIVE_PROVIDER and attempt.status == OPEN and bool(attempt.provider_order)
         and attempt.return_outcome == RESUME and attempt.operational_environment and not attempt.financial_review
-        and attempt.buyer_disposition in {"", DISPOSITION.CANCELLED} and capture_can_send(attempt)
+        and (attempt.buyer_disposition == "" or (attempt.buyer_disposition == DISPOSITION.CANCELLED
+             and not can_close_cancelled(attempt, False))) and capture_can_send(attempt)
     )
 
 
@@ -200,6 +213,8 @@ def recover_paypal(attempt, original_id):
         state, _ = settle_paypal(attempt, paypal, order, unit)
         pending = "pending"
         if attempt.buyer_disposition == DISPOSITION.CANCELLED:
+            if state == OPEN and can_close_cancelled(attempt, paypal.has_captures(unit)):
+                state = record_result(attempt, PaymentAttempt.Status.CLOSED, None, reason="cancelled", local_cancel=True)
             pending = "cancel_review"
         elif not attempt.buyer_disposition and order["status"] == "APPROVED" and not capture_can_send(attempt):
             pending = CAPTURE_REVIEW

@@ -1,94 +1,49 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %}Política de privacidad{% endblock title %}
-
-{% block styles %}
-<link rel="stylesheet" href="{% static 'css/terms.css' %}">
-{% endblock %}
-
+{% block title %}Política de privacidad{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/terms.css' %}">{% endblock %}
 {% block content %}
-
-<!--Titulo de la pagina-->
-
 <h1 class="title">Política de privacidad</h1>
+<article class="terms card" lang="es">
+    <p class="eyebrow">Fortuna303 · Actualización: 29 de diciembre de 2026</p>
+    <p>Esta política explica qué información trata Fortuna303, con qué finalidad y cómo puedes solicitar información sobre tus datos. El proyecto es administrado por Ronny Blandon. Para consultas de privacidad, escribe a <a href="mailto:fortuna303.com@gmail.com">fortuna303.com@gmail.com</a>.</p>
+    <p>Si utilizas una versión de demostración o un entorno Sandbox, introduce únicamente datos ficticios o los datos de la cuenta de prueba autorizada. No proporciones contraseñas de cuentas de trading reales ni datos de tarjetas reales en una demostración.</p>
 
-<!--Informacion de los Terminos y Condiciones de Uso*/-->
+    <h2>1. Información que recopilamos</h2>
+    <ul>
+        <li><strong>Cuenta y seguridad:</strong> nombre, apellido, correo electrónico, nivel de cuenta, estado de activación y suscripción, contraseña protegida mediante un resumen criptográfico, datos de sesión y verificaciones necesarias para activar o recuperar la cuenta.</li>
+        <li><strong>Pagos y servicios:</strong> plan, importe, fechas de emisión y vencimiento, estado, método de pago, referencias de PayPal, intentos de pago y solicitudes de baja. Fortuna303 no recibe ni guarda el número completo de tarjeta o sus códigos de seguridad; PayPal procesa sus propios datos de pago.</li>
+        <li><strong>MetaTrader 5:</strong> si vinculas una cuenta, se solicitan el identificador de acceso, servidor y contraseña necesaria para operar la integración. Se pueden guardar identificadores del proveedor, estado de conexión, historial de operaciones, símbolos, precios, lotajes, balances, comisiones, swaps, depósitos y retiros registrados y resultados de gestión. La contraseña MT5 se almacena de forma cifrada y puede descifrarse únicamente para las operaciones técnicas autorizadas de conexión o reconexión.</li>
+        <li><strong>Soporte:</strong> nombre, apellido, correo, asunto y el contenido de los mensajes enviados mediante el formulario de contacto.</li>
+        <li><strong>Información técnica:</strong> el alojamiento y los servicios de seguridad pueden tratar la dirección IP, información del navegador, registros de acceso y actividad técnica necesarios para el funcionamiento y la protección del sistema.</li>
+    </ul>
 
-<div class="terms card">
-    <h3>INFORMACIÓN RELEVANTE</h3>
-    <p>La presente Política de Privacidad establece los términos en que “Fortuna 303” usa y protege la información que
-        es proporcionada por sus usuarios al momento de utilizar su sitio web. Esta sitio web está comprometida con la
-        seguridad de los datos de sus usuarios. Cuando le solicitamos que complete los campos de información personal
-        con los que puede identificarse, lo hacemos asegurándonos de que solo se utilizará de acuerdo con los términos
-        de este documento. Sin embargo, esta Política de Privacidad puede cambiar con el tiempo o ser actualizada por lo
-        que le recomendamos y enfatizamos revisar continuamente esta página para asegurarse que está de acuerdo con
-        dichos cambios.</p>
+    <h2>2. Finalidades</h2>
+    <p>Utilizamos los datos para administrar cuentas, verificar identidad y acceso, prestar los servicios seleccionados, mantener registros de transacciones y conectar las cuentas MT5 cuando se solicite y esté disponible. También se utilizan para calcular los resultados e importes de gestión, procesar renovaciones y bajas, resolver incidencias, prevenir fraudes y enviar avisos transaccionales.</p>
+    <p>No utilizamos los datos de acceso de trading para acceder a cuentas distintas de las autorizadas. No vendemos datos personales. Las comunicaciones de servicio se limitan a las finalidades relacionadas con el sitio; no se presupone la aceptación de publicidad comercial por el hecho de crear una cuenta.</p>
 
-    <h3>Información que se recopila</h3>
+    <h2>3. Proveedores externos</h2>
+    <p>El funcionamiento del sitio puede requerir una comunicación limitada de datos con los siguientes servicios, según las funciones que utilices:</p>
+    <ul>
+        <li><strong>PayPal:</strong> procesa el pago en sus propias páginas y comunica al sitio la información necesaria para verificar la orden y su resultado. Consulta su <a href="https://www.paypal.com/hn/legalhub/paypal/home?locale.x=es_HN">apartado de acuerdos legales y aviso de privacidad</a>.</li>
+        <li><strong>MetaApi y CopyFactory:</strong> cuando la integración real esté configurada, pueden recibir las credenciales de MT5, la información de conexión y los datos de operaciones necesarios para la funcionalidad contratada. El bróker y MetaTrader gestionan la cuenta y sus operaciones según sus propias condiciones. Consulta <a href="https://metaapi.cloud/docs/client/faq/">la información de MetaApi sobre seguridad y acceso</a>.</li>
+        <li><strong>Google:</strong> Gmail se utiliza para los correos de servicio y soporte; reCAPTCHA se emplea para proteger los formularios frente a abusos. Los videos de YouTube incorporados en la página de inicio pueden cargar contenido y recursos de Google. Consulta las <a href="https://policies.google.com/privacy?hl=es">políticas de privacidad</a> y los <a href="https://policies.google.com/terms?hl=es">términos de Google</a>.</li>
+        <li><strong>Alojamiento e infraestructura:</strong> los proveedores del servidor, la base de datos y las copias de seguridad pueden tratar datos para mantener el servicio y protegerlo.</li>
+    </ul>
+    <p>Estos proveedores pueden procesar información fuera de Honduras conforme a su infraestructura y sus políticas. Solo se comparte información necesaria para prestar el servicio o cumplir obligaciones aplicables. En un entorno Sandbox o simulado, las integraciones se limitan a las funciones de prueba configuradas.</p>
 
-    <p>Nuestro sitio web puede recopilar información personal como: Nombre, información de contacto como su dirección de
-        correo electrónico e información demográfica. Asi mismo, cuando sea necesario, se podrá requerir información
-        específica para procesar una facturación.</p>
+    <h2>4. Cookies, almacenamiento local y contenido de terceros</h2>
+    <p>Fortuna303 utiliza cookies técnicas para autenticar la sesión y proteger los formularios (por ejemplo, las cookies de sesión y de protección contra solicitudes falsificadas de Django). El aviso de cookies guarda tu elección mediante almacenamiento local del navegador. Estos mecanismos permiten utilizar la cuenta y el sitio de manera adecuada.</p>
+    <p>En la versión actual no se ha instalado un sistema propio de seguimiento publicitario o analítica web. No obstante, los recursos de terceros, incluidos reCAPTCHA, los videos de YouTube y el sitio de PayPal al que se redirige al comprador, pueden utilizar sus propias cookies o mecanismos de almacenamiento según sus respectivas políticas. Puedes consultar las políticas de esos proveedores y configurar el navegador para bloquear o eliminar cookies y almacenamiento local. Al bloquear los mecanismos necesarios, algunas funciones de acceso o pago pueden dejar de funcionar.</p>
 
-    <h3>Uso de la información recopilada</h3>
+    <h2>5. Seguridad y conservación</h2>
+    <p>Las contraseñas de acceso al sitio se protegen mediante las funciones criptográficas de Django. Las credenciales de MT5 se cifran porque la conexión técnica requiere recuperarlas, y deben mantenerse protegidas junto con las claves de cifrado. La configuración de producción exige HTTPS y cookies seguras. Ningún sistema puede garantizar seguridad absoluta; no compartas tus contraseñas por correo ni reutilices credenciales.</p>
+    <p>Los datos se conservan durante el tiempo necesario para gestionar la cuenta, los servicios, registros de pago, soporte, seguridad y obligaciones aplicables. Al darse de baja, el sistema conserva los comprobantes y el historial asociado. Los registros de cuentas MT5 desvinculadas se archivan; algunos datos de conexión, incluidas credenciales cifradas, pueden conservarse en registros archivados o copias de seguridad hasta su depuración. La baja no equivale a borrar todos los datos inmediatamente.</p>
 
-    <p>Nuestro sitio web utiliza la información para brindar el mejor servicio posible, particularmente para mantener un
-        registro de usuarios, de pedidos si corresponde, y para mejorar nuestros servicios. Es posible que se envíen
-        correos electrónicos periódicamente a través de nuestro sitio con ofertas especiales, nuevos productos y otra
-        información publicitaria que consideremos relevante para usted o que pueda brindarle algún beneficio, estos
-        correos electrónicos serán enviados a la dirección que usted proporcione.</p>
+    <h2>6. Tus datos y contacto</h2>
+    <p>Puedes actualizar los datos disponibles desde tu cuenta y solicitar acceso, corrección o eliminación de información, así como presentar una consulta relacionada con el tratamiento de datos, mediante el <a href="{% url 'home_app:contact' %}">formulario de contacto</a> o <a href="mailto:fortuna303.com@gmail.com">fortuna303.com@gmail.com</a>. Para proteger la cuenta podremos verificar tu identidad. Las solicitudes se atenderán considerando la finalidad de los registros, los requisitos de seguridad y las obligaciones legales de conservación aplicables. Si desvinculas una cuenta de trading, también puedes cambiar su contraseña directamente en tu bróker.</p>
 
-    <h3>¿Qué son las cookies?</h3>
-
-    <p>Una cookie es un fichero que se descarga en su ordenador al acceder a determinadas páginas web. Las cookies
-        permiten que una página web, entre otras cosas, almacene y recupere información sobre los hábitos de navegación
-        de un usuario o de su equipo y, según la información que contengan y la forma en que utilice su equipo, pueden
-        utilizarse para reconocer al usuario.</p>
-
-    <h3>¿Qué tipos de cookies utiliza este sitio web?</h3>
-
-    <p>Este sitio web utiliza los siguientes tipos de cookies:</p>
-
-    <p>Cookies de análisis: Aquellas que bien tratadas por nosotros o por terceros, nos permiten cuantificar el número
-        de usuarios y así realizar la medición y análisis estadístico de la utilización que hacen los usuarios del
-        servicio ofertado. Para ello se analiza su navegación en nuestra página web con el fin de mejorar la oferta de
-        productos o servicios que le ofrecemos.</p>
-
-    <p>Cookies técnicas: Son aquéllas que permiten al usuario navegar por el área restringida y utilizar sus diferentes
-        funciones como, por ejemplo, realizar el proceso de compra de un artículo.</p>
-
-    <p>Cookies de personalización: Son aquéllas que permiten al usuario acceder al servicio con algunas características
-        de carácter general predefinidas en función de una serie de criterios en el terminal del usuario como por
-        ejemplo serian el idioma o el tipo de navegador a través del cual se conecta al servicio. Servicio.</p>
-
-    <h3>Deshabilitar cookies</h3>
-
-    <p>Puedes permitir, bloquear o eliminar las cookies instaladas en tu equipo mediante la configuración de las
-        opciones del navegador instalado en tu ordenador.</p>
-
-    <p>En la mayoría de los navegadores web se ofrece la posibilidad de permitir, bloquear o eliminar las cookies
-        instaladas en su equipo.</p>
-
-    <h3>Cookies de terceros</h3>
-
-    <p>Este sitio web utiliza servicios de terceros para recopilar información con fines estadísticos y de uso del sitio
-        web.</p>
-
-    <h3>Advertencia sobre la eliminación de cookies.</h3>
-
-    <p>Puede eliminar y bloquear todas las cookies en este sitio, pero parte del sitio no funcionará o la calidad del
-        sitio web puede verse afectada.</p>
-
-    <p>Si tiene alguna duda acerca de nuestra política de cookies, puede contactar con este sitio web a través de
-        nuestros canales de Contacto.</p>
-
-    <p>Esta sitio web no venderá, cederá ni distribuirá información personal que sea recabada sin su consentimiento, salvo
-        que sea requerido por un juez con orden judicial.</p>
-
-    <p>“Fortuna 303” se reserva el derecho de cambiar los términos de esta Política de Privacidad en cualquier momento.
-    </p>
-</div>
-
-
-{% endblock content %}
+    <h2>7. Cambios de esta política</h2>
+    <p>La política se actualizará cuando cambien las funciones, la infraestructura o los proveedores utilizados. La fecha de actualización se mostrará al principio del documento. Recomendamos revisarla antes de vincular una cuenta o contratar un servicio. Consulta también los <a href="{% url 'home_app:terms' %}">Términos y condiciones</a>.</p>
+</article>
+{% endblock %}

@@ -5,6 +5,7 @@ app_name = 'vps_app'
 
 urlpatterns = [
     path('additional-plans/', views.AdditionalPlansView.as_view(), name='additional_plans'),
+    path('additional-plans/<str:plan>/cancel/', views.AdditionalPlanCancellationView.as_view(), name='cancel_additional_plan'),
     path('panel-user/', views.PanelUserView.as_view(), name='panel_user'),
     path('add-account-mt5/', views.CreateAccounMt5View.as_view(), name='add_account_mt5'),
     path('delete-account-mt5/<int:pk>', views.DeleteAccountMt5View.as_view(), name='delete_account_mt5'),

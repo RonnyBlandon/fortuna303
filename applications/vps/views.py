@@ -20,12 +20,14 @@ from applications.users.models import User
 from applications.payments.models import PaymentAttempt, VpsPayment, TraderPayment
 from applications.payments.environment import service_transactions
 from applications.payments.products import operational_subscription, outstanding_mt5
+from applications.payments.additional_plans import PLAN_NAMES, cancel_additional_plan, plan_summary
+from applications.payments.protocol import InvalidPayment
 from fortuna_303.business_time import business_date
 # imortar funciones
 from .functions import trading_history, active_buttons_time
 from .metaapi import archive_mt5_account, pending_actions, provision_mt5, reconnect_mt5_account
 from .service_environment import account_remote_allowed, service_user_allowed, trading_backend
-from applications.users.function import notification_admin_by_mail, create_mail, send_notice
+from .notifications import notify_subscription_cancelled
 
 # Create your views here.
 
@@ -148,6 +150,31 @@ class AdditionalPlansView(LoginRequiredMixin, TemplateView):
 
 
 
+class AdditionalPlanCancellationView(LoginRequiredMixin, View):
+    login_url = reverse_lazy("users_app:user_login")
+
+    def get(self, request, plan):
+        if plan not in PLAN_NAMES:
+            raise Http404
+        summary = plan_summary(request.user, plan)
+        if not summary or not summary["can_cancel"]:
+            return redirect("vps_app:additional_plans")
+        from django.shortcuts import render
+        return render(request, "vps/confirmation-plan-cancellation.html", {"plan": summary})
+
+    def post(self, request, plan):
+        if plan not in PLAN_NAMES:
+            raise Http404
+        try:
+            changed = cancel_additional_plan(request.user.pk, plan)
+        except InvalidPayment as error:
+            messages.error(request, str(error))
+        else:
+            if changed:
+                messages.success(request, "Tu plan no se renovará. Conservas el acceso hasta terminar el período pagado.")
+        return redirect("vps_app:additional_plans")
+
+
 PANEL_URL = reverse_lazy("vps_app:panel_user")
 LOGIN_URL = reverse_lazy("users_app:user_login")
 
@@ -252,9 +279,7 @@ class UnsubscriberView(LoginRequiredMixin, View):
             user.subscriber = False
             user.due_payments = outstanding_mt5(user)
             user.save(update_fields=["subscriber", "due_payments"])
+            transaction.on_commit(lambda: notify_subscription_cancelled(user, "VPS + Copytrading"))
 
         messages.success(request, "Se ha dado de baja con éxito.")
-        mail = create_mail(user.email, "SE HA DADO DE BAJA DE VPS+COPYTRADING", "vps/notify-unsubscribe.html", {})
-        send_notice(mail.send)
-        send_notice(notification_admin_by_mail, "UN USUARIO SE DIO DE BAJA", f"ID de usuario: {user.pk}")
         return redirect(PANEL_URL)

@@ -142,51 +142,41 @@ class PaymentRecoveryTests(TestCase):
             self.assertEqual(recover_attempt(legacy, "ORDEROLD"), "cancelled")
         self.assertEqual((legacy.status, legacy.provider_order), ("closed", "ORDEROLD"))
 
-    def test_cancel_and_following_returns_share_the_three_cycle_limit(self):
+    def test_cancel_stops_return_and_releases_unsubmitted_order(self):
         attempt = make_attempt(self.user, "paypal")
         order = response(paypal_order(attempt, "CREATED"))
-        with patch("requests.Session.request", side_effect=[oauth(), order] * 4) as api:
+        with patch("requests.Session.request", side_effect=[oauth(), order] * 3) as api:
             self.assertTrue(self.post("payment_status", attempt)["retry"])
             self.assertTrue(self.post("payment_status", attempt)["retry"])
-            self.post("payment_cancel", attempt)
-            self.assertEqual(self.client.post(local_url("payment_resume", attempt)).status_code, 302)
+            result = self.post("payment_cancel", attempt)
+            self.assertEqual((result["outcome"], result["retry"]), ("cancelled", False))
             for route in ("payment_cancel", "payment_status", "payment_status"):
                 self.assertFalse(self.post(route, attempt)["retry"])
-        self.assertEqual(api.call_count, 8)
+        self.assertEqual(api.call_count, 6)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.return_cycles, 3)
+        self.assertEqual((attempt.status, attempt.return_cycles), ("closed", 3))
         self.assertFalse(VpsPayment.objects.exists())
 
-    def test_paypal_cancel_can_resume_the_same_order_without_capturing_on_cancel(self):
+    def test_paypal_cancel_closes_without_capture_and_offers_new_checkout(self):
         attempt = make_attempt(self.user, "paypal")
         order = response(paypal_order(attempt, "CREATED"))
-        with patch("requests.Session.request", side_effect=[oauth(), order, oauth(), order]) as api:
+        with patch("requests.Session.request", side_effect=[oauth(), order]) as api:
             result = self.post("payment_cancel", attempt)
-            self.assertEqual((result["outcome"], result["retry"]), ("resume_checkout", False))
+            self.assertEqual((result["outcome"], result["retry"]), ("cancelled", False))
             page = self.client.get(result["url"])
-            self.assertContains(page, "Continuar con Paypal")
+            self.assertContains(page, "Volver a comprar")
+            self.assertNotContains(page, "Continuar con Paypal")
             self.assertNotContains(page, "payment-return.js")
-            self.assertRedirects(self.client.post(local_url("payment_resume", attempt)),
-                                 "https://www.sandbox.paypal.com/checkoutnow", fetch_redirect_response=False)
-        self.assertEqual([call.args[0] for call in api.call_args_list], ["POST", "GET", "POST", "GET"])
+        self.assertEqual([call.args[0] for call in api.call_args_list], ["POST", "GET"])
         attempt.refresh_from_db()
-        self.assertEqual((attempt.return_cycles, attempt.return_started_at), (1, None))
-        with patch("requests.Session.request", side_effect=[
-            oauth(), response(paypal_order(attempt)), response({}, 201), response(paypal_order(attempt, "COMPLETED", "COMPLETED")),
-        ]) as provider:
-            self.assertEqual(self.post("payment_status", attempt)["outcome"], "pending")
-            provider.assert_not_called()
-            page = self.client.post(local_url("paypal_finalize", attempt), follow=True)
-            self.assertContains(page, "Factura pagada")
-        attempt.refresh_from_db()
-        self.assertEqual(attempt.return_cycles, 1)
-        self.assertEqual(VpsPayment.objects.count(), 1)
+        self.assertEqual((attempt.return_cycles, attempt.status), (1, "closed"))
+        self.assertFalse(VpsPayment.objects.exists())
 
     def test_paypal_cancellation_closes_only_an_authentically_voided_order(self):
         attempt = make_attempt(self.user, "paypal")
         with patch("requests.Session.request", side_effect=[oauth(), requests.Timeout()]):
             result = self.post("payment_cancel", attempt)
-        self.assertIn("pendiente de confirmación", result["message"])
+        self.assertIn("comprobación automática terminó", result["message"])
         self.assertNotIn("Pago cancelado", result["message"])
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, "open")
@@ -199,11 +189,11 @@ class PaymentRecoveryTests(TestCase):
         attempt = make_attempt(self.user, "paypal")
         approved = response(paypal_order(attempt))
         with patch("requests.Session.request", side_effect=[oauth(), approved, oauth(), approved]) as api:
-            self.assertEqual(self.post("payment_cancel", attempt)["outcome"], "cancel_review")
-            self.assertEqual(recover_attempt(attempt), "cancel_review")
+            self.assertEqual(self.post("payment_cancel", attempt)["outcome"], "cancelled")
+            self.assertEqual(recover_attempt(attempt), "cancelled")
         self.assertEqual([call.args[0] for call in api.call_args_list], ["POST", "GET", "POST", "GET"])
         self.assertFalse(VpsPayment.objects.exists())
-        self.assertEqual(attempt.status, "open")
+        self.assertEqual(attempt.status, "closed")
 
     def test_pending_purchase_offers_status_and_keeps_other_services_accessible(self):
         vps = make_attempt(self.user, "stripe")

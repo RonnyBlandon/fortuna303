@@ -30,6 +30,12 @@
                     {% else %}
                         <p class="status-pill inactive">Inactivo</p>
                     {% endif %}
+                    {% if forex.cancellation %}
+                        <p class="status-pill pending">{% if forex.is_active %}Baja al vencimiento{% else %}Dado de baja{% endif %}</p>
+                        <p class="plan-expiration">Acceso hasta: {{ forex.cancellation.ends_on|date:"d/m/Y" }}</p>
+                    {% elif forex.can_cancel %}
+                        <a class="unsubscribe" href="{% url 'vps_app:cancel_additional_plan' forex.plan_type %}">Solicitar baja</a>
+                    {% endif %}
                 </div>
                 {% endfor %}
 
@@ -45,6 +51,12 @@
                             <a class="btn-renew" href="{% url 'payments_app:payment_renewal' 'renewal-stock' stock.id %}">Renovar</a>
                         {% else %}
                             <p class="status-pill inactive">Inactivo</p>
+                        {% endif %}
+                        {% if stock.cancellation %}
+                            <p class="status-pill pending">{% if stock.is_active %}Baja al vencimiento{% else %}Dado de baja{% endif %}</p>
+                            <p class="plan-expiration">Acceso hasta: {{ stock.cancellation.ends_on|date:"d/m/Y" }}</p>
+                        {% elif stock.can_cancel %}
+                            <a class="unsubscribe" href="{% url 'vps_app:cancel_additional_plan' 'stock' %}">Solicitar baja</a>
                         {% endif %}
                     </div>
                     {% endwith %}

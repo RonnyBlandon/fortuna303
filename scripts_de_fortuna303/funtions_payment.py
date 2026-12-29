@@ -11,6 +11,7 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.urls import reverse
 
 from applications.payments.functions import expiration_vps
+from applications.payments.additional_plans import period_cancellation
 from applications.payments.environment import buyer_allowed, can_use_transaction, payment_environment
 from applications.payments.models import ForexPlanPayment, StockPlanPayment, TraderPayment, VpsPayment
 from applications.payments.products import FOREX, operational_subscription, outstanding_mt5, pending_payments
@@ -81,6 +82,8 @@ def add_renewals(user_id, model, today):
         history = payments.filter(plan_type=plan) if plan else payments
         previous = history.order_by("-pk").first()
         if not previous or previous.status != "Pagado" or not can_use_transaction(previous) or previous.expiration > today:
+            continue
+        if model in (ForexPlanPayment, StockPlanPayment) and period_cancellation(user, plan or "stock", previous):
             continue
         if history.filter(status="Pagar").exists():
             continue

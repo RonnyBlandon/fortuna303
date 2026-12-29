@@ -47,7 +47,7 @@ async function processPaymentReturn(form) {
                     const error = response.redirected ? 'Inicia sesión para consultar el pago.'
                         : response.status >= 500 ? 'Ocurrió un error interno al procesar el pago.'
                         : 'No se pudo validar el pago.';
-                    lastMessage = `${error} ${pending}`;
+                    lastMessage = `${error} La comprobación automática terminó.`;
                     break;
                 }
                 result = await response.json();
@@ -55,9 +55,9 @@ async function processPaymentReturn(form) {
                 if (controller.signal.aborted) {
                     break;
                 }
-                lastMessage = `Error de comunicación al consultar el pago. ${pending}`;
+                lastMessage = 'Error de comunicación al consultar el pago. Comprueba el estado más tarde antes de intentar otro pago.';
                 status.textContent = lastMessage;
-                continue;
+                break;
             }
             if (controller.signal.aborted || performance.now() >= deadline) {
                 break;

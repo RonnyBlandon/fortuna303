@@ -15,6 +15,7 @@ from .environment import PaymentEnvironment, buyer_allowed, payment_environment,
 from .functions import expiration_vps
 from .models import VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment
 from .protocol import InvalidPayment
+from .additional_plans import latest_paid_plan, period_cancellation, plan_attempts, plan_history, plan_registered
 
 
 RENEWALS = {
@@ -104,6 +105,11 @@ def renewal(user, service, payment_id, *, lock=False):
             managements = managements.select_for_update()
         if not managements.exists():
             raise InvalidPayment("El titular de la gestión no coincide con el del importe.")
+    if model in (ForexPlanPayment, StockPlanPayment):
+        plan = payment.plan_type if model is ForexPlanPayment else "stock"
+        latest_paid = latest_paid_plan(plan_history(user, plan))
+        if period_cancellation(user, plan, latest_paid):
+            raise InvalidPayment("El cliente solicitó la baja de este plan.")
     if renewal_period(payment).filter(status="Pagado").exists():
         raise InvalidPayment("Este período ya tiene un pago registrado.")
     return payment
@@ -116,10 +122,16 @@ def validate_eligibility(user, service, plan):
         if user.subscriber or VpsPayment.objects.filter(id_user=user, status="Pagar").exists():
             raise InvalidPayment("El usuario ya tiene una suscripción o un importe VPS pendiente.")
     elif service == "forex-plan" and plan in FOREX:
-        if ForexPlanPayment.objects.filter(id_user=user, plan_type=plan).exclude(status="Cancelado").exists():
+        from .checkout import financial_review_query
+        if plan_attempts(user, plan).filter(service="renewal-forex").filter(financial_review_query()).exists():
+            raise InvalidPayment("La renovación anterior requiere revisión financiera.")
+        if plan_registered(user, plan):
             raise InvalidPayment("Este plan Forex ya se encuentra registrado.")
     elif service == "stock-plan":
-        if StockPlanPayment.objects.filter(id_user=user).exclude(status="Cancelado").exists():
+        from .checkout import financial_review_query
+        if plan_attempts(user, "stock").filter(service="renewal-stock").filter(financial_review_query()).exists():
+            raise InvalidPayment("La renovación anterior requiere revisión financiera.")
+        if plan_registered(user, "stock"):
             raise InvalidPayment("El plan Stock ya se encuentra registrado.")
     else:
         raise InvalidPayment("Servicio o plan inválido.")

@@ -57,69 +57,28 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     @property
     def forex_plan_info(self):
-        from applications.payments.environment import can_use_transaction
-        from applications.payments.models import ForexPlanPayment
-        payments = ForexPlanPayment.objects.filter(
-            id_user=self.id
-        ).order_by('-created_date')
-        
-        result = []
-        seen_plans = set()
-        
-        for payment in payments:
-            if payment.plan_type not in seen_plans:
-                seen_plans.add(payment.plan_type)
-                result.append({
-                    'id': payment.id,
-                    'plan_type': payment.plan_type,
-                    'plan_name': payment.get_plan_type_display(),
-                    'expiration': payment.expiration,
-                    'status': payment.status,
-                    'is_active': payment.status == 'Pagado' and can_use_transaction(payment) and payment.expiration >= business_date(),
-                    'needs_renewal': payment.status == 'Pagar'
-                })
-        
-        return result if result else None
+        from applications.payments.additional_plans import plan_summary
+        return [summary for plan in ("inicio", "elevate") if (summary := plan_summary(self, plan))] or None
 
     @property
     def has_forex_inicio_active(self):
-        from applications.payments.models import ForexPlanPayment
-        return ForexPlanPayment.objects.filter(
-            id_user=self.id,
-            plan_type='inicio'
-        ).exclude(status='Cancelado').exists()
+        from applications.payments.additional_plans import plan_registered
+        return plan_registered(self, "inicio")
 
     @property
     def has_forex_elevate_active(self):
-        from applications.payments.models import ForexPlanPayment
-        return ForexPlanPayment.objects.filter(
-            id_user=self.id,
-            plan_type='elevate'
-        ).exclude(status='Cancelado').exists()
+        from applications.payments.additional_plans import plan_registered
+        return plan_registered(self, "elevate")
 
     @property
     def has_stock_active(self):
-        from applications.payments.models import StockPlanPayment
-        return StockPlanPayment.objects.filter(
-            id_user=self.id
-        ).exclude(status='Cancelado').exists()
+        from applications.payments.additional_plans import plan_registered
+        return plan_registered(self, "stock")
 
     @property
     def stock_plan_info(self):
-        from applications.payments.environment import can_use_transaction
-        from applications.payments.models import StockPlanPayment
-        last_payment = StockPlanPayment.objects.filter(
-            id_user=self.id
-        ).order_by('-created_date').first()
-        if last_payment:
-            return {
-                'id': last_payment.id,
-                'expiration': last_payment.expiration,
-                'status': last_payment.status,
-                'is_active': last_payment.status == 'Pagado' and can_use_transaction(last_payment) and last_payment.expiration >= business_date(),
-                'needs_renewal': last_payment.status == 'Pagar'
-            }
-        return None
+        from applications.payments.additional_plans import plan_summary
+        return plan_summary(self, "stock")
 
 
 class VerificationCode(models.Model):

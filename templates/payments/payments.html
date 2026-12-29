@@ -18,22 +18,6 @@
     {% if checkout_cancelled %}
     <p class="notice warning" role="status">Regresaste del proveedor. Consulta el estado del intento en Mis pagos.</p>
     {% endif %}
-    <section class="card" aria-labelledby="attempts-title">
-        <h2 id="attempts-title">Intentos recientes</h2>
-        {% if attempts %}
-        <ul class="payment-attempts">
-            {% for attempt in attempts %}
-            <li>
-                <a href="{% url 'payments_app:payment_status' attempt.pk %}?checkout=pending">{{ attempt.description }}</a>
-                <span>{{ attempt.get_provider_display }} · {{ attempt.amount|floatformat:2 }} USD</span>
-                <span class="status-pill {{ attempt.status }}">{% if attempt.financial_review %}En revisión{% elif attempt.status == 'open' %}Por confirmar{% else %}{{ attempt.get_status_display }}{% endif %}</span>
-            </li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <p class="empty">Todavía no tienes intentos de pago.</p>
-        {% endif %}
-    </section>
     {% include 'payments/payment-table.html' with title='VPS + Copytrading' section_id='vps' page=vps_payments page_param='vps_page' renewal='renewal-vps' only %}
     {% include 'payments/payment-table.html' with title='Gestión MT5' section_id='gestion' page=trader_payments page_param='management_page' renewal='renewal-trader' only %}
     {% include 'payments/payment-table.html' with title='Planes adicionales' section_id='planes' page=additional_payments page_param='plans_page' only %}

@@ -112,7 +112,7 @@ class AutomaticPaymentReturnTests(TestCase):
             oauth(), response(paypal_order(attempt)), requests.Timeout(), requests.Timeout(),
             oauth(), response(paypal_order(attempt, "COMPLETED", "COMPLETED")),
         ]) as api:
-            self.reconcile(url, fields, "temporary_error", retry=True)
+            self.reconcile(url, fields, "temporary_error", retry=False)
             self.assertFalse(VpsPayment.objects.exists())
             self.assert_confirmed(attempt, self.reconcile(url, fields, "paid"))
         self.assertEqual([call.args[0] for call in api.call_args_list], ["POST", "GET", "POST", "GET", "POST", "GET"])
