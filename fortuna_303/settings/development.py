@@ -58,8 +58,9 @@ DATABASES["default"]["OPTIONS"].update(hostaddr="127.0.0.1", sslmode="disable", 
 connection_created.connect(verify_manual_connection, dispatch_uid="fortuna_development_database")
 
 FORTUNA_SECRETS = sandbox_credentials(_values)
+_smtp_recipient = environ.get("FORTUNA_SMTP_RECIPIENT", _values.get("LOCAL_SMTP_RECIPIENT", ""))
 MAILERS, MANUAL_SMTP_USER, MANUAL_SMTP_RECIPIENTS = development_mail(
-    _values, environ.get("FORTUNA_EMAIL_MODE", "console"), environ.get("FORTUNA_SMTP_RECIPIENT", ""),
+    _values, environ.get("FORTUNA_EMAIL_MODE", "smtp" if _smtp_recipient else "console"), _smtp_recipient,
 )
 FORTUNA_SECRETS["EMAIL"] = MANUAL_SMTP_USER
 RECAPTCHA_LOCAL_FALLBACK = SIMULATED_PAYPAL or not all(

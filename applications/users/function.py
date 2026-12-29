@@ -1,5 +1,6 @@
 """Funciones extras de python para la aplicacion users."""
 import logging
+from email.message import MIMEPart
 from django.conf import settings
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.template.loader import get_template
@@ -17,12 +18,26 @@ def send_notice(send, *args):
         return 0
 
 
-def notification_admin_by_mail(affair: str, message: str):
+def notification_admin_by_mail(affair: str, message: str, *, payment_buyer=None, payment_context=None):
+    def build(address, recipient):
+        if payment_context is None:
+            return EmailMessage(affair, message, address, [recipient])
+        html = get_template("payments/admin-payment.html").render(payment_context)
+        notice = EmailMultiAlternatives(affair, message, address, [recipient])
+        notice.attach_alternative(html, "text/html")
+        attach_payment_logo(notice)
+        return notice
     if settings.MANUAL_SANDBOX and settings.MANUAL_SMTP_RECIPIENTS:
+        if (settings.PAYMENT_ENVIRONMENT == "sandbox" and payment_buyer and
+                payment_buyer.casefold() in settings.MANUAL_SMTP_RECIPIENTS):
+            address = settings.MANUAL_SMTP_USER
+            notice = build(address, address)
+            notice.local_payment_admin_buyer = payment_buyer.casefold()
+            return notice.send()
         address = "fortuna@example.invalid"
         return EmailMessage(affair, message, address, [address]).send(using="local_console")
     email_remitente = get_secret("EMAIL")
-    return EmailMessage(affair, message, email_remitente, [email_remitente]).send()
+    return build(email_remitente, email_remitente).send()
 
 
 def create_mail(user_mail, subject, template_name, context):
@@ -41,3 +56,9 @@ def create_mail(user_mail, subject, template_name, context):
 
     message.attach_alternative(content, 'text/html')
     return message
+
+def attach_payment_logo(message):
+    logo = MIMEPart()
+    logo.set_content((settings.BASE_DIR / "static" / "img" / "logo.png").read_bytes(),
+                     maintype="image", subtype="png", disposition="inline", cid="<fortuna-logo>")
+    message.attach(logo)

@@ -26,7 +26,9 @@ Entra al [panel administrativo](http://127.0.0.1:8017/admin/) con la cuenta pers
 
 ## Formularios, correo y pagos de prueba
 
-`FORTUNA_EMAIL_MODE=console` muestra los correos en la terminal y es el valor predeterminado. `FORTUNA_EMAIL_MODE=smtp` usa `EMAIL` y `PASS_EMAIL` de `secret.json` con Gmail por TLS. En SMTP, `FORTUNA_SMTP_RECIPIENT` es el único buzón permitido para códigos, facturas y avisos del comprador. El servidor comprueba el remitente y todos los destinatarios, incluidos CC y CCO. Los avisos administrativos y Contacto se muestran en la terminal con el buzón local `fortuna@example.invalid`. Para cambiar de modo, reinicia el proceso.
+Si `LOCAL_SMTP_RECIPIENT` está configurado en el `secret.json` privado, el arranque normal envía los correos de ese comprador mediante Gmail TLS. `FORTUNA_EMAIL_MODE=console` permite trabajar sin envíos externos; `FORTUNA_SMTP_RECIPIENT` permite seleccionar explícitamente el único buzón local autorizado. La confirmación de un pago PayPal Sandbox nuevo de ese comprador envía la factura al comprador y el aviso al remitente administrativo configurado. Los demás avisos administrativos y Contacto quedan en consola. Producción mantiene su configuración independiente.
+
+Los correos de pago confirmado usan HTML responsive, texto alternativo y logo incorporado. El recibo del cliente muestra servicio, importe, vigencia, método y referencia, con acceso a sus pagos; el aviso administrativo permite abrir el registro en el Admin. Son comprobantes de pago no fiscales, no facturas autorizadas por el SAR. No requieren PDF ni modificaciones de base de datos.
 
 Si ya tienes una cuenta inactiva, abre **Recuperar cuenta** desde el inicio de sesión, indica tu correo y usa el enlace incluido en el mensaje de activación. Si el envío falla, la interfaz local muestra un aviso y puedes volver a solicitar el código tras un minuto. Una cuenta activa recibe un código para cambiar la contraseña en la misma sesión del navegador. En desarrollo los formularios y videos se muestran como en producción. Si no hay claves reCAPTCHA v3 locales, los formularios no incluyen la casilla artificial; producción conserva Google reCAPTCHA.
 

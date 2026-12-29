@@ -62,6 +62,25 @@ class MailConfigurationTests(SimpleTestCase):
             smtp.assert_called_once()
 
 
+    @override_settings(MAILERS=MAILERS, MANUAL_SMTP_USER=SENDER,
+                       MANUAL_SMTP_RECIPIENTS=RECIPIENTS, MANUAL_SANDBOX=True,
+                       PAYMENT_ENVIRONMENT="sandbox")
+    def test_admin_purchase_notice_only_for_authorized_buyer(self):
+        from applications.users.function import notification_admin_by_mail
+        with patch(SMTP_SEND, side_effect=len) as smtp:
+            self.assertEqual(notification_admin_by_mail("Pago", "test", payment_buyer=OWNER), 1)
+            notice = smtp.call_args.args[0][0]
+            self.assertEqual(notice.to, [SENDER])
+            for buyer in (OTHER, ""):
+                rejected = mail.EmailMessage("Pago", "", SENDER, [SENDER])
+                rejected.local_payment_admin_buyer = buyer
+                self.assertEqual(rejected.send(), 0)
+            rejected = mail.EmailMessage("Pago", "", SENDER, [SENDER], bcc=[OTHER])
+            rejected.local_payment_admin_buyer = OWNER
+            self.assertEqual(rejected.send(), 0)
+            smtp.assert_called_once()
+
+
 @override_settings(
     MANUAL_SANDBOX=True, RECAPTCHA_LOCAL_FALLBACK=True, PAYMENT_ENVIRONMENT="sandbox",
     TRADING_BACKEND="simulated", SANDBOX_BUYER_EMAILS={OWNER, OTHER},
@@ -175,9 +194,8 @@ class LocalBuyerMailTests(TestCase):
             notify(owner, "Renovación de prueba", "Aviso de prueba")
             notify(other, "Renovación de prueba", "Aviso de prueba")
         shipped = [message for call in smtp.call_args_list for message in call.args[0]]
-        self.assertEqual([message.to for message in shipped], [[OWNER], [OWNER]])
+        self.assertEqual([message.to for message in shipped], [[OWNER], [SENDER], [OWNER]])
         self.assertIn("Sandbox", shipped[0].alternatives[0].content)
-        self.assertIn(LOCAL_ORIGIN + "/payments/", shipped[1].body)
+        self.assertIn(LOCAL_ORIGIN + "/payments/", shipped[2].body)
         self.assertEqual(VpsPayment.objects.filter(id_user=owner, transaction_environment="sandbox").count(), 1)
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, ["fortuna@example.invalid"])
+        self.assertEqual(len(mail.outbox), 0)

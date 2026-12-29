@@ -152,12 +152,18 @@ class ManualSandboxMiddleware:
 class RestrictedSMTPBackend(EmailBackend):
     def send_messages(self, email_messages):
         allowed = settings.MANUAL_SMTP_RECIPIENTS
-        messages = [
-            mail for mail in (email_messages or ())
-            if mail.from_email == settings.MANUAL_SMTP_USER
-            and mail.recipients()
-            and all(recipient.isascii() and recipient.lower() in allowed for recipient in mail.recipients())
-        ]
+        def permitted(mail):
+            if (mail.from_email != settings.MANUAL_SMTP_USER or not mail.recipients() or
+                    any(name.casefold() in {"to", "cc", "bcc", "resent-to", "resent-cc", "resent-bcc"}
+                        for name in mail.extra_headers)):
+                return False
+            source = getattr(mail, "local_payment_admin_buyer", None)
+            if source is not None:
+                return (settings.MANUAL_SANDBOX and settings.PAYMENT_ENVIRONMENT == "sandbox"
+                        and source in allowed and mail.to == [settings.MANUAL_SMTP_USER]
+                        and not mail.cc and not mail.bcc)
+            return all(recipient.isascii() and recipient.lower() in allowed for recipient in mail.recipients())
+        messages = [mail for mail in (email_messages or ()) if permitted(mail)]
         return super().send_messages(messages) if messages else 0
 
 
