@@ -86,6 +86,17 @@ USE_I18N = True
 USE_TZ = False
 
 WEEKLY_TRADING_CLOSE = None
+TRADING_BACKEND = "disabled"
+SANDBOX_NOW = None
+SANDBOX_TRADING_FAULT = ""
+SANDBOX_BALANCE = 1000
+SIMULATED_PAYPAL = False
+MANUAL_SANDBOX = False
+PAYMENT_ENVIRONMENT = "unknown"
+SANDBOX_BUYER_EMAILS = frozenset()
+MANUAL_SMTP_RECIPIENTS = frozenset()
+RECAPTCHA_LOCAL_FALLBACK = False
+PAYMENT_RETURN_ORIGIN = "https://fortuna303.com"
 
 
 # Static files and the historical primary-key type.

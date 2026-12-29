@@ -5,10 +5,13 @@ from datetime import date
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
+from django.conf import settings
 from django.db.models import Exists, OuterRef
 
 from applications.vps.models import AccountManagement
+from fortuna_303.business_time import business_date
 
+from .environment import PaymentEnvironment, buyer_allowed, payment_environment, service_transactions
 from .functions import expiration_vps
 from .models import VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment
 from .protocol import InvalidPayment
@@ -42,12 +45,35 @@ def pending_payments(model, user):
         period = {"id_management__end_date": OuterRef("id_management__end_date"), "id_management__id_user": user}
     else:
         period = {"created_date": OuterRef("created_date"), "expiration": OuterRef("expiration")}
-    confirmed = model.objects.filter(id_user=user, status="Pagado", **period)
+    confirmed = service_transactions(model.objects.filter(id_user=user, status="Pagado", **period))
     return payments.filter(~Exists(confirmed))
 
 
 def outstanding_mt5(user):
     return pending_payments(VpsPayment, user).exists() or pending_payments(TraderPayment, user).exists()
+
+
+def operational_subscription(user):
+    environment = payment_environment()
+    if not user.is_active or not user.subscriber or not buyer_allowed(user, environment):
+        return False
+    if environment == PaymentEnvironment.SIMULATED and not settings.MANUAL_SANDBOX:
+        return True
+    return service_transactions(
+        VpsPayment.objects.filter(id_user=user, status="Pagado"),
+    ).exists()
+
+
+def renewal_period(payment):
+    if isinstance(payment, TraderPayment):
+        return TraderPayment.objects.with_consistent_owner().filter(
+            id_user_id=payment.id_user_id, id_management__end_date=payment.id_management.end_date,
+        )
+    payments = type(payment).objects.filter(id_user_id=payment.id_user_id)
+    payments = payments.filter(created_date=payment.created_date, expiration=payment.expiration)
+    if isinstance(payment, ForexPlanPayment):
+        payments = payments.filter(plan_type=payment.plan_type)
+    return payments
 
 
 @dataclass(frozen=True)
@@ -70,7 +96,7 @@ def renewal(user, service, payment_id, *, lock=False):
     if lock:
         payments = payments.select_for_update()
     payment = payments.first()
-    if payment is None or payment.payment_method or payment.transaction_id:
+    if payment is None or payment.payment_method or payment.transaction_id or payment.transaction_environment != PaymentEnvironment.UNKNOWN:
         raise InvalidPayment("Importe pendiente no disponible.")
     if isinstance(payment, TraderPayment):
         managements = AccountManagement.objects.filter(pk=payment.id_management_id, id_user=user)
@@ -78,6 +104,8 @@ def renewal(user, service, payment_id, *, lock=False):
             managements = managements.select_for_update()
         if not managements.exists():
             raise InvalidPayment("El titular de la gestión no coincide con el del importe.")
+    if renewal_period(payment).filter(status="Pagado").exists():
+        raise InvalidPayment("Este período ya tiene un pago registrado.")
     return payment
 
 
@@ -118,7 +146,7 @@ def quote(user, service, plan, payment_id, *, lock=False):
         if payment_id not in (None, ""):
             raise InvalidPayment("El alta no acepta un importe previo.")
         validate_eligibility(user, service, plan)
-        today = date.today()
+        today = business_date()
         if service == "first-payment":
             details = Quote(user.level.price, "Servicio mensual vps para metatrader 5 y uso del sistema copytrading.",
                             expiration_vps(today))

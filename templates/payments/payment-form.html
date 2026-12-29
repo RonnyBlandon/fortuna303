@@ -1,74 +1,44 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %} {{ title }} {% endblock title %}
-
-{% block css %} {% static 'css/details-payment.css' %} {% endblock css %}
-
+{% block title %}{{ title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/details-payment.css' %}">{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
-
+<nav class="checkout-steps" aria-label="Proceso de compra"><span>01 / Servicio</span><b aria-current="step">02 / Revisión y pago</b><span>03 / Confirmación</span></nav>
+<p class="eyebrow">{% if payment_id %}Renovación de servicio{% else %}Compra inicial{% endif %}</p>
 <h1 class="title">{{ title }}</h1>
-
-{% if messages %}
-<ul class="messages">
-    {% for message in messages %}
-    <li{% if message.tags %} class="{{ message.tags }}" {% endif %}>{{ message }}</li>
-    {% endfor %}
-</ul>
-{% endif %}
-
-<div class="box-general">
-    <div class="details-payment">
-        <div class="details-payment-child">
-            <h3>Fecha: </h3>
-            <p>{{ date|date:"d-M-Y" }}</p>
-        </div>
-        <div class="details-payment-child">
-            <h3>Expiracion:</h3>
-            <p>{{ expiration|date:"d-M-Y" }}</p>
-        </div>
-        <div class="details-payment-child">
-            <h3>Precio:</h3>
-            <p>${{ price }}</p>
-        </div>
-        <div class="details-payment-description">
-            <h3>Descripcion:</h3>
-            <p>{{ description }}</p>
-        </div>
-    </div>
-
-    <div class="method-payment">
-        <h2>Metodos de pago</h2>
-
-        <div class="container-methods">
-            <form id="form-payment" action="{% url 'payments_app:checkout_session' %}" method="post"> {% csrf_token %}
-                <input type="hidden" name="type" value="{{ payment_type }}">
-                {% if payment_id %}
-                <input type="hidden" name="id-payment" value="{{ payment_id }}">
-                {% endif %}
-                {% if plan_type %}
-                <input type="hidden" name="plan-type" value="{{ plan_type }}">
-                {% endif %}
-                <label class="label-radio-paypal">
-                    <input id="paypal" type="radio" name="payment-method" value="paypal" required>Paypal<br>
-                </label>
-                <label class="label-radio-stripe">
-                    <input id="stripe" type="radio" name="payment-method" value="stripe" required>Tarjeta de Credito o Debito<br>
-                </label>
-                <label class="input-checkbox">
-                    <h5>
-                        <input type="checkbox" name="terms-and-conditions" value="True" required>
-                        He leido y estoy de acuerdo con los <a href='{% url 'home_app:terms' %}'>terminos y condiciones</a> de fortuna303.
-                    </h5>
-                </label>
-                <button class="button-payment" type="submit">Realizar pago</button>
-            </form>
-        </div>
-    </div>
+<div class="checkout-grid">
+    <section class="card" aria-labelledby="quote-title">
+        <h2 id="quote-title">Resumen de la compra</h2>
+        <p>{{ description }}</p>
+        <dl class="checkout-summary">
+            {% if payment_id %}<div><dt>Factura</dt><dd>#{{ payment_id }}</dd></div>{% endif %}
+            <div><dt>Fecha</dt><dd>{{ date|date:"d M Y" }}</dd></div>
+            <div><dt>Vencimiento</dt><dd>{{ expiration|date:"d M Y" }}</dd></div>
+            <div><dt>Total</dt><dd class="price">{{ price|floatformat:2 }} USD</dd></div>
+        </dl>
+    </section>
+    <section class="card" aria-labelledby="method-title">
+        <h2 id="method-title">PayPal</h2>
+        <p class="muted">Continuarás en PayPal. Puedes consultar la confirmación en Mis pagos.</p>
+        {% if paypal_configuration_error %}
+        <p class="notice warning">{{ paypal_configuration_error }}</p>
+        {% endif %}
+        <form id="form-payment" action="{% url 'payments_app:checkout_session' %}" method="post" data-pending-text="Abriendo PayPal…">
+            {% csrf_token %}
+            <input type="hidden" name="type" value="{{ payment_type }}">
+            {% if payment_id %}<input type="hidden" name="id-payment" value="{{ payment_id }}">{% endif %}
+            {% if plan_type %}<input type="hidden" name="plan-type" value="{{ plan_type }}">{% endif %}
+            <div class="terms-check">
+                <input id="terms" type="checkbox" name="terms-and-conditions" value="True" required>
+                <label for="terms">Acepto los términos y condiciones de Fortuna303.</label>
+                <a href="{% url 'home_app:terms' %}">Leer términos</a>
+            </div>
+            <div class="actions">
+                <button class="button" type="submit"{% if paypal_configuration_error %} disabled{% endif %}>Pagar con PayPal</button>
+                <a href="{% url 'payments_app:payments' %}">Ir a mis pagos</a>
+            </div>
+        </form>
+    </section>
 </div>
-
-<script src="{% static 'js/details-payment.js' %}"></script>
-
-{% include 'includes/footer.html' %}
-{% endblock content %}
+<script src="{% static 'js/details-payment.js' %}" defer></script>
+{% endblock %}

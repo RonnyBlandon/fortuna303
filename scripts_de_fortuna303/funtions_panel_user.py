@@ -1,23 +1,23 @@
 from asyncio import run, timeout
 from collections import defaultdict
-from datetime import UTC, datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 import logging
 from math import isfinite
 
 from django.db import transaction
-from metaapi_cloud_sdk import MetaApi
 from metaapi_cloud_sdk.metaapi.models import format_date
 
 from applications.payments.models import TraderPayment
 from applications.users.models import User
-from applications.vps.metaapi import verify_remote_account
+from applications.vps.metaapi import metaapi_client, unique_remote_reference, verify_remote_account
 from applications.vps.models import AccountManagement, AccountMt5, AccountOperation, Mt5Action
-from fortuna_303.settings.secrets import get_secret
+from applications.vps.service_environment import account_remote_allowed, require_remote, service_user_allowed, trading_backend
+from fortuna_303.business_time import LOCAL_ZONE, business_now
+from applications.payments.products import operational_subscription
 
 
 logger = logging.getLogger(__name__)
-LOCAL_ZONE = timezone(timedelta(hours=-6))
 PAGE_SIZE = 1000
 TRADE_TYPES = {"DEAL_TYPE_BUY": "Venta", "DEAL_TYPE_SELL": "Compra"}
 OTHER_DEAL_TYPES = {
@@ -213,7 +213,8 @@ async def build_batch(rpc, account, start, end, *, remote):
 
 
 async def list_orders_deals(account, start, end):
-    api = MetaApi(get_secret("METAAPI_TOKEN"))
+    require_remote(account.id_client_metaapi)
+    api = metaapi_client()
     try:
         async with timeout(180):
             remote = await api.metatrader_account_api.get_account(account.id_client_metaapi)
@@ -251,12 +252,13 @@ def operations_database(snapshot, start, end, batch):
     operations, deal_ids, balance, balance_change = batch
     user = User.objects.select_for_update().get(pk=snapshot.id_user_id)
     accounts = list(AccountMt5.objects.select_for_update().filter(id_user=user, status="1"))
-    if (not user.is_active or not user.subscriber or len(accounts) != 1
+    if (not service_user_allowed(user) or not operational_subscription(user) or len(accounts) != 1
             or Mt5Action.objects.filter(user=user, finished_at__isnull=True).exists()):
         return False
     account = accounts[0]
     if (account.pk != snapshot.pk or account.id_client_metaapi != snapshot.id_client_metaapi
             or account.login != snapshot.login or account.server != snapshot.server
+            or not account_remote_allowed(account)
             or AccountMt5.objects.filter(id_client_metaapi=account.id_client_metaapi).exclude(pk=account.pk).exists()):
         return False
     observed = end.astimezone(UTC).replace(tzinfo=None)
@@ -344,18 +346,23 @@ def operations_database(snapshot, start, end, batch):
     return True
 
 
-def history_and_profit():
+def history_and_profit(*, buyer_id=None):
     failed = 0
-    snapshots = AccountMt5.objects.filter(status="1", id_user__is_active=True, id_user__subscriber=True)
+    snapshots = AccountMt5.objects.filter(status="1", id_user__is_active=True, id_user__subscriber=True).select_related("id_user")
+    if buyer_id is not None:
+        snapshots = snapshots.filter(id_user_id=buyer_id)
+    elif trading_backend() == "simulated":
+        raise ValueError("Indica el comprador Sandbox para sincronizar.")
     for snapshot in snapshots.iterator(chunk_size=100):
-        if (not snapshot.id_client_metaapi
+        if not service_user_allowed(snapshot.id_user) or not operational_subscription(snapshot.id_user):
+            continue
+        if (not account_remote_allowed(snapshot) or not unique_remote_reference(snapshot.id_client_metaapi, snapshot.pk)
                 or snapshots.filter(id_user_id=snapshot.id_user_id).exclude(pk=snapshot.pk).exists()
-                or AccountMt5.objects.filter(id_client_metaapi=snapshot.id_client_metaapi).exclude(pk=snapshot.pk).exists()
                 or Mt5Action.objects.filter(user_id=snapshot.id_user_id, finished_at__isnull=True).exists()):
             failed += 1
             logger.error("Historial MT5 pendiente por vínculos ambiguos. Cuenta local %s.", snapshot.pk)
             continue
-        end = datetime.now(UTC)
+        end = business_now().astimezone(UTC)
         # El SDK envía endTime con precisión de milisegundos.
         end = end.replace(microsecond=end.microsecond // 1000 * 1000)
         start = trading_week(end)

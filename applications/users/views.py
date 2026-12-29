@@ -1,9 +1,11 @@
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.hashers import check_password
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.views import RedirectURLMixin
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
@@ -12,6 +14,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic import View
 from django.views.generic.edit import FormView
+
+from applications.payments.environment import PaymentEnvironment, payment_environment
 
 from .codes import ACTIVATE, RESET, issue_code, verify_code
 from .forms import (
@@ -25,6 +29,7 @@ from .models import Level, User, VerificationCode
 RESET_SESSION = "fortuna_password_reset"
 LOGIN_URL = reverse_lazy("users_app:user_login")
 INVALID_CODE = "El código no es válido o ha caducado. Solicite uno nuevo."
+CODE_DELIVERY_FAILED = "No pudimos enviar el código. Espera un minuto y vuelve a solicitarlo."
 logger = logging.getLogger(__name__)
 
 
@@ -38,6 +43,7 @@ def send_code(user, purpose, code):
         context = {
             "message_context": "Necesitas este código para verificar el correo electrónico.",
             "activation_path": reverse("users_app:user_verification", kwargs={"pk": user.pk}),
+            "site_origin": settings.PAYMENT_RETURN_ORIGIN,
         }
     else:
         subject = "RECUPERACIÓN DE CUENTA"
@@ -45,7 +51,7 @@ def send_code(user, purpose, code):
     mail = create_mail(user.email, subject, "users/send-verification.html", {
         **context, "validation_code": code,
     })
-    send_notice(mail.send)
+    return send_notice(mail.send)
 
 
 @method_decorator([sensitive_post_parameters(), never_cache], name="dispatch")
@@ -64,6 +70,11 @@ class UserRegisterView(AccountFormView):
                 user = User.objects.create_user(
                     data["name"], data["last_name"], data["email"],
                     Level.objects.get(account_level="0"), data["password1"],
+                    sandbox_buyer=settings.MANUAL_SANDBOX and payment_environment() in {
+                        PaymentEnvironment.SANDBOX, PaymentEnvironment.SIMULATED,
+                    }
+                    and (settings.SANDBOX_BUYER_EMAILS is None
+                         or data["email"].casefold() in settings.SANDBOX_BUYER_EMAILS),
                 )
                 code, _ = issue_code(user, ACTIVATE)
         except (Level.DoesNotExist, Level.MultipleObjectsReturned):
@@ -76,18 +87,25 @@ class UserRegisterView(AccountFormView):
             form.add_error("email", "Ya existe una cuenta con este correo electrónico.")
             return self.form_invalid(form)
 
-        send_code(user, ACTIVATE, code)
+        if not send_code(user, ACTIVATE, code):
+            messages.error(self.request, CODE_DELIVERY_FAILED)
         notify_admin("NUEVA CUENTA DE USUARIO", user)
         return redirect("users_app:user_verification", pk=user.pk)
 
 
-class UserLoginView(AccountFormView):
+class UserLoginView(RedirectURLMixin, AccountFormView):
     template_name = "users/login.html"
     form_class = UserLoginForm
     success_url = reverse_lazy("vps_app:panel_user")
 
     def get_form_kwargs(self):
         return {**super().get_form_kwargs(), "request": self.request}
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(next=self.get_redirect_url(), **kwargs)
+
+    def get_success_url(self):
+        return self.get_redirect_url() or str(self.success_url)
 
     def form_valid(self, form):
         login(self.request, form.user)
@@ -173,7 +191,15 @@ class RecoverAccountView(AccountFormView):
 
         self.request.session[RESET_SESSION] = session
         if issued:
-            send_code(user, purpose, issued[0])
+            sent = send_code(user, purpose, issued[0])
+            if (
+                settings.MANUAL_SANDBOX and user.email.isascii()
+                and user.email.lower() in settings.MANUAL_SMTP_RECIPIENTS
+            ):
+                if sent:
+                    messages.success(self.request, "Se envió un código al correo autorizado.")
+                else:
+                    messages.error(self.request, CODE_DELIVERY_FAILED)
         return super().form_valid(form)
 
 

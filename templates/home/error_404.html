@@ -1,22 +1,12 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %} 404 Error {% endblock title %}
-{% block css %} {% static 'css/http-errors.css' %} {% endblock css %}
-
+{% block title %}Página no encontrada{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/http-errors.css' %}">{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
-
-<!--Titulo de la pagina-->
-
-<h1 class="title">Página no encontrada</h1>
-
-<!--Contenido-->
-<div class="error-404">
-    <div class="box-img">
-        <img src="{% static 'img/error-404.png' %}" alt="error-404">
-    </div>
-</div>
-
-{% include 'includes/footer.html' %}
-{% endblock content %}
+<section class="card error-404">
+    <p class="eyebrow">Error 404</p>
+    <h1>Página no encontrada</h1>
+    <p>Revisa la dirección o vuelve al inicio.</p>
+    <a class="button" href="{% url 'home_app:home' %}">Ir al inicio</a>
+</section>
+{% endblock %}

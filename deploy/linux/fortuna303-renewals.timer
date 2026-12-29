@@ -1,0 +1,12 @@
+[Unit]
+Description=Fortuna303 daily renewals and suspensions
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 America/Tegucigalpa
+OnCalendar=*-*-* 20:00:00 America/Tegucigalpa
+AccuracySec=1min
+Persistent=true
+Unit=fortuna303-job@run_2_times_a_day.service
+
+[Install]
+WantedBy=timers.target

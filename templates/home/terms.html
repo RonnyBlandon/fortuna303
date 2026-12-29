@@ -1,24 +1,25 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %} terminos y condiciones {% endblock title %}
+{% block title %}Términos y condiciones{% endblock title %}
 
-{% block css %} {% static 'css/terms.css' %} {% endblock css %}
+{% block styles %}
+<link rel="stylesheet" href="{% static 'css/terms.css' %}">
+{% endblock %}
 
 {% block content %}
-{% include 'includes/header.html' %}
 
 <!--Titulo de la pagina-->
 
-<h1 class="title">Terminos y Condiciones</h1>
+<h1 class="title">Términos y condiciones</h1>
 
 <!--Informacion de los Terminos y Condiciones de Uso*/-->
 
-<div class="terms">
-    <h3>INFORMACIÓN RELEVANTE</h3>    
+<div class="terms card">
+    <h3>INFORMACIÓN RELEVANTE</h3>
      <p>Es requisito necesario para la adquisición de los servicios que se ofrecen en este sitio, que lea y acepte los siguientes Términos y Condiciones que a continuación se redactan. El uso de nuestros servicios así como la compra de nuestros productos implicará que usted ha leído y aceptado los Términos y Condiciones de Uso en el presente documento. Todas los productos o servicios que son ofrecidos por nuestro sitio web pudieran ser creadas, cobradas, enviadas o presentadas por una página web tercera y en tal caso estarían sujetas a sus propios Términos y Condiciones. En algunos casos, para adquirir un servicio, será necesario el registro por parte del usuario, con ingreso de datos personales fidedignos y definición de una contraseña.</p>
      <p>El usuario puede elegir y cambiar la clave para su acceso de administración de la cuenta en cualquier momento, en caso de que se haya registrado y que sea necesario para la compra de alguno de nuestros servicios. Fortuna 303 no asume la responsabilidad en caso de que entregue dicha clave a terceros.</p>
-     <p>Todas las compras y transacciones que se lleven a cabo por medio de este sitio web, están sujetas a un proceso de confirmación y verificación, el cual podría incluir la verificación del los cupos y disponibilidad del servicio, validación de la forma de pago, validación de la factura (en caso de existir) y el cumplimiento de las condiciones requeridas por el medio de pago seleccionado. En algunos casos puede que se requiera una verificación por medio de correo electrónico.</p>   
+     <p>Todas las compras y transacciones que se lleven a cabo por medio de este sitio web, están sujetas a un proceso de confirmación y verificación, el cual podría incluir la verificación del los cupos y disponibilidad del servicio, validación de la forma de pago, validación de la factura (en caso de existir) y el cumplimiento de las condiciones requeridas por el medio de pago seleccionado. En algunos casos puede que se requiera una verificación por medio de correo electrónico.</p>
      <p>Los precios de los servicios ofrecidos en Fortuna 303 es válido solamente en las compras realizadas en este sitio web.</p>
 
     <h2>1. Disposiciones generales</h2>
@@ -222,5 +223,4 @@
     Parte.</p>
 </div>
 
-{% include 'includes/footer.html' %}
 {% endblock content %}

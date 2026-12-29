@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from importlib import import_module
+import runpy
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
@@ -26,15 +26,20 @@ class ProductionSecurityTests(SimpleTestCase):
              "DB_NAME", "USER", "PASSWORD", "HOST", "PORT"), "synthetic",
         )
         synthetic["SECRET_KEY"] = "synthetic-value-for-production-configuration-test-only-17!"
-        with patch("fortuna_303.settings.secrets.read_secrets", return_value=synthetic):
-            prod = import_module("fortuna_303.settings.prod")
-        self.assertEqual(prod.ALLOWED_HOSTS, ["fortuna303.com"])
-        self.assertIsNone(getattr(prod, "SECURE_PROXY_SSL_HEADER", None))
-        self.assertTrue(prod.SESSION_COOKIE_SECURE and prod.CSRF_COOKIE_SECURE)
-        self.assertTrue(prod.SECURE_HSTS_INCLUDE_SUBDOMAINS and prod.SECURE_HSTS_PRELOAD)
+        synthetic.update(FORTUNA_ENVIRONMENT="production", DB_NAME="fortuna_operativa", HOST="127.0.0.1", PORT="5432")
+        with (
+            patch.dict("os.environ", {"FORTUNA_SECRET_FILE": "fortuna-prod-synthetic.json"}, clear=True),
+            patch("fortuna_303.settings.secrets.read_secrets", return_value=synthetic),
+            patch("django.db.backends.signals.connection_created.connect"),
+        ):
+            prod = runpy.run_module("fortuna_303.settings.prod")
+        self.assertEqual(prod["ALLOWED_HOSTS"], ["fortuna303.com"])
+        self.assertIsNone(prod.get("SECURE_PROXY_SSL_HEADER"))
+        self.assertTrue(prod["SESSION_COOKIE_SECURE"] and prod["CSRF_COOKIE_SECURE"])
+        self.assertTrue(prod["SECURE_HSTS_INCLUDE_SUBDOMAINS"] and prod["SECURE_HSTS_PRELOAD"])
         with override_settings(
-            ALLOWED_HOSTS=prod.ALLOWED_HOSTS, SECURE_SSL_REDIRECT=prod.SECURE_SSL_REDIRECT,
-            SECURE_HSTS_SECONDS=prod.SECURE_HSTS_SECONDS,
+            ALLOWED_HOSTS=prod["ALLOWED_HOSTS"], SECURE_SSL_REDIRECT=prod["SECURE_SSL_REDIRECT"],
+            SECURE_HSTS_SECONDS=prod["SECURE_HSTS_SECONDS"],
         ):
             self.assertEqual(RequestFactory().get("/", HTTP_HOST="fortuna303.com").get_host(), "fortuna303.com")
             with self.assertRaises(DisallowedHost):
@@ -44,7 +49,7 @@ class ProductionSecurityTests(SimpleTestCase):
             self.assertRedirects(client.get("/", HTTP_HOST="fortuna303.com"), "https://fortuna303.com/",
                                  status_code=301, fetch_redirect_response=False)
             self.assertEqual(client.get("/", secure=True, HTTP_HOST="fortuna303.com")["Strict-Transport-Security"],
-                             f"max-age={prod.SECURE_HSTS_SECONDS}")
+                             f"max-age={prod['SECURE_HSTS_SECONDS']}")
 
 
 class HistoricalSecurityMigrationTests(TransactionTestCase):

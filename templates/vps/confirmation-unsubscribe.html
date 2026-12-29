@@ -1,30 +1,15 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %} Panel Usuario {% endblock title %}
-
-{% block css %} {% static 'css/confirmation.css' %} {% endblock css %}
-
+{% block title %}Confirmar baja del servicio{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/confirmation.css' %}">{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
-
-<!--Titulo de la pagina-->
-
-<h1 class="title">Confirmación de baja del servicio Copytrading + Vps</h1>
-
-<div class="box-content">
-    <h2>¿Usted está seguro de darse de baja del servicio Copytrading + Vps?</h2>
-    <p>Al darse de baja, automáticamente se desconectará y borrará su cuenta metatrader5</p>
-    <form method="post"> {% csrf_token %}
-        <div class="box-buttons">
-            <form method="post" action="{% url 'vps_app:unsubscribe' %}">
-                {% csrf_token %}
-                <button type="submit" class="button-delete">Sí, quiero hacerlo</button>
-            </form>
-            <a class="button-back" href="{% url 'vps_app:panel_user' %}">No, no quiero hacerlo</a>
-        </div>
+<section class="card confirmation">
+    <h1>Confirmar baja</h1>
+    <p>Al darte de baja de VPS + Copytrading, tu cuenta MetaTrader 5 se desconectará y se eliminará del servicio.</p>
+    <form method="post" action="{% url 'vps_app:unsubscribe' %}" class="actions">
+        {% csrf_token %}
+        <button type="submit" class="button-delete">Confirmar baja</button>
+        <a href="{% url 'vps_app:panel_user' %}">Volver al panel</a>
     </form>
-</div>
-
-{% include 'includes/footer.html' %}
-{% endblock content %}
+</section>
+{% endblock %}

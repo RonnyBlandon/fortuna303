@@ -106,8 +106,8 @@ class FormRenderingTests(TestCase):
         self.assertTemplateUsed(response, "payments/payment-form.html")
         self.assertContains(response, f'action="{reverse("payments_app:checkout_session")}"')
         self.assertContains(response, f'name="type" value="{service}"')
-        for provider in ("paypal", "stripe"):
-            self.assertContains(response, f'name="payment-method" value="{provider}"')
+        self.assertContains(response, "Pagar con PayPal")
+        self.assertNotContains(response, 'name="payment-method"')
         self.assertContains(response, 'name="csrfmiddlewaretoken"')
 
     def test_payment_listing_and_each_owned_renewal_render(self):
@@ -143,6 +143,8 @@ class FormRenderingTests(TestCase):
         self.assertEqual(client.post(path, {"token": attempt.provider_order}).status_code, 403)
 
     def test_panel_renders_mt5_form_and_empty_history_can_be_paginated(self):
+        self.user.subscriber = True
+        self.user.save(update_fields=["subscriber"])
         self.client.force_login(self.user)
         path = reverse("vps_app:panel_user")
         with patch("applications.vps.views.trading_history", return_value=None):

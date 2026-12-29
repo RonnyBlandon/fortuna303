@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Error del servidor{% endblock %}
+{% block content %}
+<section class="card">
+    <p class="eyebrow">Error 500</p>
+    <h1>El servidor no pudo completar la solicitud</h1>
+    <p>Si venías de un proveedor de pago, consulta el estado antes de reintentar.</p>
+    <div class="actions">
+        <a class="button" href="{% url 'home_app:home' %}">Ir al inicio</a>
+        <a href="{% url 'payments_app:payments' %}">Ir a mis pagos</a>
+    </div>
+</section>
+{% endblock %}

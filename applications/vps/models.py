@@ -98,6 +98,7 @@ class Mt5Action(models.Model):
     remote_id = models.CharField(max_length=50, blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    simulated_resource = models.JSONField(default=dict, blank=True, editable=False)
 
     class Meta:
         constraints = [

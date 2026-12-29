@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Formulario vencido{% endblock %}
+{% block content %}
+<section class="card">
+    <p class="eyebrow">Error 403</p>
+    <h1>El formulario perdió su validez</h1>
+    <p>Abre el formulario de nuevo y vuelve a enviarlo. Si estabas pagando, consulta primero el estado del intento.</p>
+    <div class="actions">
+        <a class="button" href="{% url 'home_app:home' %}">Ir al inicio</a>
+        <a href="{% url 'payments_app:payments' %}">Ir a mis pagos</a>
+    </div>
+</section>
+{% endblock %}

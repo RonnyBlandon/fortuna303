@@ -2,57 +2,62 @@
 {% load static %}
 
 {% block title %} Inicio {% endblock title %}
-{% block css %} {% static 'css/plans-sections.css' %} {% endblock css %}
+{% block styles %}
+<link rel="stylesheet" href="{% static 'css/plans-sections.css' %}">
+{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
 
 <!--Titulo de la pagina-->
 
-<h1 class="title">CLub VIP de la Fortuna</h1>
+<section class="hero" aria-labelledby="home-title">
+    <div class="hero-copy">
+        <p class="eyebrow">Club VIP de la Fortuna</p>
+        <h1 id="home-title">Conecta con<br>otra forma de<br><em>hacer trading.</em></h1>
+        <p>VPS, Copytrading y servicios de señales. Explora el universo de Fortuna303 y encuentra tu próximo paso.</p>
+        <div class="actions">
+            <a class="button button-arrow" href="#planes">Explorar los planes</a>
+            <a class="button button-outline" href="{% url 'home_app:how_work' %}">Cómo funciona</a>
+        </div>
+        <div class="hero-footnote"><i aria-hidden="true"></i><span>Forex · MetaTrader 5 · Bolsa de Valores</span></div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+        <div class="orb"></div><div class="orb-lines"></div><div class="orb-ring"></div>
+        <div class="orb-core">f.</div>
+        <span class="art-tag one">VPS + Copytrading</span>
+        <span class="art-tag two">Un entorno conectado</span>
+        <span class="art-caption">Fortuna303 / Conexiones</span>
+    </div>
+</section>
+<div class="service-ribbon"><span>VPS + Copytrading</span><span>Señales Forex</span><span>Bolsa de Valores</span></div>
 
 <!--Sección de informacion de los servicios-->
 
 <div class="box-content">
-    <section class="box-video">
-        <div class="video">
-            <iframe style="width: 100%; height: 100%;" src="https://www.youtube.com/embed/U5Ze5u5TIEI"
-            title="YouTube video player" frameborder="0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowfullscreen></iframe>
-        </div>
-
-        <div class="video">
-            <iframe width="100%" height="100%" src="https://www.youtube.com/embed/BS6Rz8lHqqY" 
-            title="YouTube video player" frameborder="0" 
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
-            allowfullscreen></iframe>
-        </div>
-    </section>
-    
-    <section class="content">
+    <section class="content" data-reveal>
+        <div class="content-label"><p class="eyebrow">El ecosistema Fortuna</p><h2>La tecnología.<br>La conexión.<br>Tu estrategia.</h2></div>
         <article class="content__items">
-            <h2>Trading Automatico</h2>
+            <h2>Trading automático</h2>
             <p>El trading automatico se puede hacer de dos formas, la primera es hacerlo con bots de trading, ya sea con
                 inteligencia artificial o con un flujo de intrucciones predeterminadas. La segunda forma de hacer trading
                 automatico es con el <b>Trading-Espejo</b> el cual es conectar tu cuenta con el de un trader rentable y
                 copiar sus operaciones en tiempo real.</p>
         </article>
     </section>
-    
 
-    <section class="content-price">
+
+    <section class="content-price" data-reveal>
         <div class="price-box">
             <h3>VPS+COPYTRADING (Mensual)</h3>
-            <p>Para que se pueda gestionar su cuenta mt5 debe tener un sistema que copie los trades de otra cuenta y un VPS 
-                para poder tener su terminal de metatrader 5 abierta para poder estar conectado las 24 horas del día en el 
+            <p>Para que se pueda gestionar su cuenta mt5 debe tener un sistema que copie los trades de otra cuenta y un VPS
+                para poder tener su terminal de metatrader 5 abierta para poder estar conectado las 24 horas del día en el
                 sistema copytrader y así poder aprovechar cada trade rentable que se pueda dar.
             </p>
             <p class="price">Precio: $70.00</p>
         </div>
         <div class="price-box">
             <h3>Gestión de Cuentas Mt5 (Semanal)</h3>
-            <p>Es necesario tener el servicio de VPS+COPYTRADING para que se pueda gestionar su cuenta mt5 este copiara todo 
-                y se gestionara como la cuenta madre, aunque hay que tener en cuenta que el resultado puede variar dependiendo 
+            <p>Es necesario tener el servicio de VPS+COPYTRADING para que se pueda gestionar su cuenta mt5 este copiara todo
+                y se gestionara como la cuenta madre, aunque hay que tener en cuenta que el resultado puede variar dependiendo
                 del bróker y el tipo de cuenta mt5 que elija.
             </p>
             <p class="price">Precio: 50% del Benefico Neto</p>
@@ -60,9 +65,9 @@
     </section>
 
     <!-- NUEVA SECCIÓN PLANES FORTUNA -->
-    <section class="plans-section">
+    <section class="plans-section" id="planes" data-reveal>
 
-        <h2 class="plans-title">Planes Fortuna</h2>
+        <div class="section-heading"><div><p class="eyebrow">Encuentra tu servicio</p><h2 class="plans-title">Un plan para<br>tu siguiente paso.</h2></div><p>Consulta los servicios, sus requisitos y condiciones antes de elegir.</p></div>
 
         <!-- PLAN A -->
         <div class="plan-category">
@@ -70,9 +75,9 @@
 
             <div class="plans-grid">
 
-                <div class="plan-card">
+                <div class="plan-card" data-reveal>
                     <div class="plan-card__image">
-                        <img src="{% static 'img/starter_package.jpg' %}" alt="Paquete Inicio">
+                        <img loading="lazy" decoding="async" src="{% static 'img/starter_package.jpg' %}" alt="Paquete Inicio">
                     </div>
                     <div class="plan-card__content">
                         <h4>PAQUETE INICIO</h4>
@@ -81,9 +86,9 @@
                     </div>
                 </div>
 
-                <div class="plan-card">
+                <div class="plan-card" data-reveal>
                     <div class="plan-card__image">
-                        <img src="{% static 'img/elevate_package.jpg' %}" alt="Paquete Elevate">
+                        <img loading="lazy" decoding="async" src="{% static 'img/elevate_package.jpg' %}" alt="Paquete Elevate">
                     </div>
                     <div class="plan-card__content">
                         <h4>PAQUETE ELEVATE</h4>
@@ -92,9 +97,9 @@
                     </div>
                 </div>
 
-                <div class="plan-card highlight">
+                <div class="plan-card highlight" data-reveal>
                     <div class="plan-card__image">
-                        <img src="{% static 'img/mirror_package.jpg' %}" alt="Trading Espejo">
+                        <img loading="lazy" decoding="async" src="{% static 'img/mirror_package.jpg' %}" alt="Trading Espejo">
                     </div>
                     <div class="plan-card__content">
                         <h4>TRADING ESPEJO</h4>
@@ -117,7 +122,7 @@
 
                 <div class="plan-card plan-card--wide">
                     <div class="plan-card__image">
-                        <img src="{% static 'img/stock_package.jpg' %}" alt="Paquete Anual">
+                        <img loading="lazy" decoding="async" src="{% static 'img/stock_package.jpg' %}" alt="Paquete Anual">
                     </div>
                     <div class="plan-card__content">
                         <h4>PAQUETE ANUAL</h4>
@@ -133,41 +138,55 @@
 
     </section>
 
-    <section class="content-2">
+    <h2>Videos del servicio</h2>
+    <section class="box-video">
+        <div class="video">
+            <iframe title="Presentación de Fortuna303" loading="lazy" src="https://www.youtube.com/embed/U5Ze5u5TIEI"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowfullscreen></iframe>
+        </div>
+
+        <div class="video">
+            <iframe title="Video sobre el servicio" loading="lazy" src="https://www.youtube.com/embed/BS6Rz8lHqqY"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowfullscreen></iframe>
+        </div>
+    </section>
+
+    <section class="content-2" data-reveal>
         <article class="content-2__items">
-            <img src=" {% static 'img/imagen-1.jpg' %}" alt="trabajando">
+            <img loading="lazy" decoding="async" src=" {% static 'img/imagen-1.jpg' %}" alt="trabajando">
             <p>Tu puedes seguir estudiando trading o trabajando en tu proyecto mientras alguien mas hace los trades por ti.
             </p>
         </article>
         <article class="content-2__items">
-            <img src="{% static 'img/imagen-2.jpg' %}" alt="equipo">
+            <img loading="lazy" decoding="async" src="{% static 'img/imagen-2.jpg' %}" alt="equipo">
             <p>Equipo con experiencia y estrategias para sacarle rentabilidad al mercado y copiar sus operativas.</p>
         </article>
         <article class="content-2__items">
-            <img src="{% static 'img/imagen-3.jpg' %}" alt="servidores">
+            <img loading="lazy" decoding="async" src="{% static 'img/imagen-3.jpg' %}" alt="servidores">
             <p>Utilizando servidores <b>VPS</b> que trabajan las 24 horas para la conexion de varias cuentas a una sola
                 cuenta madre.</p>
         </article>
         <article class="content-2__items">
-            <img src="{% static 'img/imagen-4.jpg' %}" alt="cuenta propia">
+            <img loading="lazy" decoding="async" src="{% static 'img/imagen-4.jpg' %}" alt="cuenta propia">
             <p>Y la seguridad de que tu dinero esta en una cuenta propia a tu nombre y no en manos de terceros.</p>
         </article>
     </section>
-    
+
     <!--Boton de registrarse o iniciar sesion-->
-    
-    <div class="container-btn">
-        <img src="{% static 'img/arrow-right.svg' %}" alt="arrow-right">
-        
+
+    <div class="container-btn" data-reveal>
+        <img loading="lazy" decoding="async" src="{% static 'img/arrow-right.svg' %}" alt="arrow-right">
+
         {% if user.is_anonymous %}
         <a class="btn-register" href="{% url 'users_app:user_register' %}">Quiero entrar al club</a>
         {% else %}
-        <a class="btn-register" href="{% url 'vps_app:panel_user' %}">Quiero entra al club</a>
+        <a class="btn-register" href="{% url 'vps_app:panel_user' %}">Quiero entrar al club</a>
         {% endif %}
-    
-        <img src="{% static 'img/arrow-left.svg' %}" alt="arrow-left">
+
+        <img loading="lazy" decoding="async" src="{% static 'img/arrow-left.svg' %}" alt="arrow-left">
     </div>
 </div>
 
-{% include 'includes/footer.html' %}
 {% endblock content %}

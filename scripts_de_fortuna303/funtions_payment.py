@@ -8,10 +8,12 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
+from django.urls import reverse
 
 from applications.payments.functions import expiration_vps
+from applications.payments.environment import buyer_allowed, can_use_transaction, payment_environment
 from applications.payments.models import ForexPlanPayment, StockPlanPayment, TraderPayment, VpsPayment
-from applications.payments.products import FOREX, outstanding_mt5, pending_payments
+from applications.payments.products import FOREX, operational_subscription, outstanding_mt5, pending_payments
 from applications.payments.protocol import TraderPaymentOwnershipConflict
 from applications.users.models import User
 from applications.vps.metaapi import (
@@ -19,6 +21,8 @@ from applications.vps.metaapi import (
     same_account, unique_remote_reference,
 )
 from applications.vps.models import ARCHIVED, AccountManagement, AccountMt5, Mt5Action
+from applications.vps.service_environment import account_remote_allowed, service_user_allowed, trading_backend
+from fortuna_303.business_time import business_now
 from fortuna_303.settings.secrets import get_secret
 
 from .funtions_panel_user import LOCAL_ZONE, trading_week
@@ -34,10 +38,6 @@ SERVICES = {
 SUSPENSIONS = {Mt5Action.Kind.VPS, Mt5Action.Kind.TRADER}
 
 
-def business_now():
-    return datetime.now(LOCAL_ZONE)
-
-
 def weekly_close(period_end):
     value = settings.WEEKLY_TRADING_CLOSE
     if not isinstance(value, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
@@ -47,10 +47,12 @@ def weekly_close(period_end):
 
 def notify(user, subject, body):
     try:
-        send_mail(
-            subject, f"Hola {user.get_full_name()}\n\n{body}\n\nhttps://fortuna303.com/payments/",
+        payments_url = settings.PAYMENT_RETURN_ORIGIN + reverse("payments_app:payments")
+        if not send_mail(
+            subject, f"Hola {user.get_full_name()}\n\n{body}\n\n{payments_url}",
             get_secret("EMAIL"), [user.email],
-        )
+        ):
+            logger.warning("No se entregó un aviso del job de pagos.")
     except Exception:
         logger.error("Falló un aviso del job de pagos. Usuario local %s.", user.pk)
 
@@ -61,7 +63,7 @@ def bill_notice(user, model, plan):
         service += " - " + dict(ForexPlanPayment._meta.get_field("plan_type").choices)[plan]
     body = f"Ya puede realizar el pago de {service}."
     if model is VpsPayment:
-        body += " La cuenta MT5 se desconecta si pasan más de 5 días tras el vencimiento con el importe pendiente."
+        body += " La cuenta MT5 se desconecta al sexto día después de vencer el período ya pagado si la renovación sigue pendiente."
     if model is TraderPayment:
         body += " La cuenta MT5 se desconecta si se acumulan dos pagos de gestión pendientes."
     transaction.on_commit(lambda: notify(user, f"PAGO DE {service}", body))
@@ -70,14 +72,15 @@ def bill_notice(user, model, plan):
 @transaction.atomic
 def add_renewals(user_id, model, today):
     user = User.objects.select_for_update().get(pk=user_id)
-    if not user.is_active or (model is VpsPayment and not user.subscriber):
+    if (not user.is_active or not buyer_allowed(user, payment_environment())
+            or (model is VpsPayment and not operational_subscription(user))):
         return
     payments = model.objects.filter(id_user=user)
     plans = FOREX if model is ForexPlanPayment else ("",)
     for plan in plans:
         history = payments.filter(plan_type=plan) if plan else payments
         previous = history.order_by("-pk").first()
-        if not previous or previous.status != "Pagado" or previous.expiration > today:
+        if not previous or previous.status != "Pagado" or not can_use_transaction(previous) or previous.expiration > today:
             continue
         if history.filter(status="Pagar").exists():
             continue
@@ -107,6 +110,8 @@ def add_trader_payment(user_id, now, cutoff):
     if now <= cutoff or cutoff.date() != period_end:
         return
     user = User.objects.select_for_update().get(pk=user_id)
+    if not service_user_allowed(user):
+        return
     conflicts = list(TraderPayment.objects.with_conflicting_owner().filter(
         Q(id_user=user, expiration=period_end) |
         Q(id_management__id_user=user, id_management__end_date=period_end),
@@ -118,7 +123,7 @@ def add_trader_payment(user_id, now, cutoff):
                 user.pk, payment_id, management_id, period_end,
             )
         raise TraderPaymentOwnershipConflict()
-    if (not user.is_active or not user.subscriber
+    if (not operational_subscription(user)
             or not AccountMt5.objects.filter(id_user=user).exclude(status=ARCHIVED).exists()):
         return
     if TraderPayment.objects.filter(id_user=user, expiration=period_end).exists():
@@ -137,6 +142,7 @@ def add_trader_payment(user_id, now, cutoff):
     synced = account.history_synced_at.replace(tzinfo=UTC) if account and account.history_synced_at else None
     if (account is None or management.source_account_id != account.pk or management.start_date != week.date()
             or not synced or not cutoff < synced <= now or trading_week(synced) != week
+            or not account_remote_allowed(account)
             or not unique_remote_reference(account.id_client_metaapi, account.pk)
             or pending_actions(user).exists()
             or Mt5Action.objects.filter(
@@ -155,7 +161,9 @@ def add_trader_payment(user_id, now, cutoff):
 
 def has_overdue_debt(user, kind, today):
     if kind == Mt5Action.Kind.VPS:
-        return pending_payments(VpsPayment, user).filter(expiration__lt=today - timedelta(days=5)).exists()
+        # La renovación comienza en el vencimiento del período previamente pagado.
+        # Los cinco días de gracia no se cuentan desde el final del nuevo período.
+        return pending_payments(VpsPayment, user).filter(created_date__lt=today - timedelta(days=5)).exists()
     periods = pending_payments(TraderPayment, user).filter(
         id_management__end_date__lte=today, expiration=F("id_management__end_date"),
         created_date=F("id_management__start_date"),
@@ -166,15 +174,18 @@ def has_overdue_debt(user, kind, today):
 def suspend_user(user_id, kind, today, *, reconcile_only=False):
     with transaction.atomic():
         user = User.objects.select_for_update().get(pk=user_id)
+        if not service_user_allowed(user):
+            return True
         action = pending_actions(user).first()
         new = action is None
         if new:
-            if reconcile_only or not user.is_active or not user.subscriber or not has_overdue_debt(user, kind, today):
+            if reconcile_only or not operational_subscription(user) or not has_overdue_debt(user, kind, today):
                 return True
             accounts = list(AccountMt5.objects.select_for_update().filter(id_user=user, status="1")[:2])
             if not accounts:
                 return True
-            if len(accounts) != 1 or not unique_remote_reference(accounts[0].id_client_metaapi, accounts[0].pk):
+            if (len(accounts) != 1 or not account_remote_allowed(accounts[0])
+                    or not unique_remote_reference(accounts[0].id_client_metaapi, accounts[0].pk)):
                 logger.error("Suspensión MT5 omitida por vínculos ambiguos. Usuario local %s.", user.pk)
                 return False
             action = reserve_action(user, kind, account=accounts[0])
@@ -200,7 +211,7 @@ def suspend_user(user_id, kind, today, *, reconcile_only=False):
             return False
         due = outstanding_mt5(user)
         account.status = "0"
-        account.reconnect = user.is_active and user.subscriber and not due
+        account.reconnect = operational_subscription(user) and not due
         account.save(update_fields=["status", "reconnect"])
         user.due_payments = due
         user.save(update_fields=["due_payments"])
@@ -224,26 +235,37 @@ def run_for_users(users, handler, *args):
     return failed
 
 
-def run_twice_daily():
+def job_users(buyer_id):
+    users = User.objects.all()
+    if buyer_id is not None:
+        return users.filter(pk=buyer_id)
+    if trading_backend() == "simulated":
+        raise ValueError("Indica el comprador Sandbox para ejecutar el proceso.")
+    return users
+
+
+def run_twice_daily(*, buyer_id=None):
     today = business_now().date()
-    subscribers = User.objects.filter(is_active=True, subscriber=True)
+    users = job_users(buyer_id)
+    subscribers = users.filter(is_active=True, subscriber=True)
     failed = run_for_users(subscribers, add_renewals, VpsPayment, today)
-    failed += run_for_users(suspension_candidates(subscribers), suspend_user, Mt5Action.Kind.VPS, today)
+    failed += run_for_users(suspension_candidates(users, subscribers), suspend_user, Mt5Action.Kind.VPS, today)
     for model in (ForexPlanPayment, StockPlanPayment):
-        users = User.objects.filter(is_active=True).filter(Exists(model.objects.filter(id_user=OuterRef("pk"))))
-        failed += run_for_users(users, add_renewals, model, today)
+        customers = users.filter(is_active=True).filter(Exists(model.objects.filter(id_user=OuterRef("pk"))))
+        failed += run_for_users(customers, add_renewals, model, today)
     return failed
 
 
-def suspension_candidates(subscribers):
+def suspension_candidates(users, subscribers):
     connected = AccountMt5.objects.filter(id_user=OuterRef("pk"), status="1")
     pending = Mt5Action.objects.filter(
         user=OuterRef("pk"), finished_at__isnull=True, kind__in=SUSPENSIONS,
     )
-    return subscribers.filter(Exists(connected)) | User.objects.filter(Exists(pending))
+    return subscribers.filter(Exists(connected)) | users.filter(Exists(pending))
 
 
-def run_friday():
+def run_friday(*, buyer_id=None):
+    users = job_users(buyer_id)
     now = business_now()
     today = now.date()
     period_end = trading_week(now).date() + timedelta(days=5)
@@ -254,8 +276,8 @@ def run_friday():
         return 1
     if now <= cutoff:
         return 0
-    subscribers = User.objects.filter(is_active=True, subscriber=True)
-    candidates = suspension_candidates(subscribers)
+    subscribers = users.filter(is_active=True, subscriber=True)
+    candidates = suspension_candidates(users, subscribers)
     return run_for_users(subscribers | candidates, close_week_for_user, now, cutoff)
 
 

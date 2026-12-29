@@ -42,6 +42,23 @@ def run_provider_mock(coroutine):
     raise AssertionError("El proveedor simulado intentó esperar una operación externa.")
 
 
+class Mt5SdkContractTests(SimpleTestCase):
+    def test_collection_methods_match_installed_sdks(self):
+        from metaapi_cloud_sdk.metaapi.metatrader_account_api import MetatraderAccountApi
+        from metaapi_cloud_sdk.metaapi.provisioning_profile_api import ProvisioningProfileApi
+        from metaapi_cloud_copyfactory_sdk.clients.copyfactory.configuration_client import ConfigurationClient
+        from .simulated_trading import SimulatedMetaApi, SimulatedCopyFactory
+
+        for real, simulated, method in (
+            (ProvisioningProfileApi, SimulatedMetaApi, "get_provisioning_profiles_with_infinite_scroll_pagination"),
+            (MetatraderAccountApi, SimulatedMetaApi, "get_accounts_with_infinite_scroll_pagination"),
+            (ConfigurationClient, SimulatedCopyFactory, "get_strategies_with_infinite_scroll_pagination"),
+        ):
+            with self.subTest(method=method):
+                self.assertTrue(callable(getattr(real, method, None)))
+                self.assertTrue(callable(getattr(simulated, method, None)))
+
+
 class Mt5CipherTests(SimpleTestCase):
     def test_decrypts_raw_and_legacy_fernet_representations(self):
         with patch.dict(settings.FORTUNA_SECRETS, {"KEY_TO_ENCRYPT_AND_DECRYPT": KEY}):

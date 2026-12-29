@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import timedelta
+from django.conf import settings
 from django.views.generic import View, TemplateView, DeleteView, FormView
 # importar formularios
 from .forms import CreateAccountMt5Form
@@ -16,10 +17,14 @@ from django.contrib import messages
 #  importar modelos
 from applications.vps.models import ARCHIVED, AccountMt5, AccountManagement, AccountOperation
 from applications.users.models import User
-from applications.payments.models import VpsPayment, TraderPayment
+from applications.payments.models import PaymentAttempt, VpsPayment, TraderPayment
+from applications.payments.environment import service_transactions
+from applications.payments.products import operational_subscription, outstanding_mt5
+from fortuna_303.business_time import business_date
 # imortar funciones
 from .functions import trading_history, active_buttons_time
 from .metaapi import archive_mt5_account, pending_actions, provision_mt5, reconnect_mt5_account
+from .service_environment import account_remote_allowed, service_user_allowed, trading_backend
 from applications.users.function import notification_admin_by_mail, create_mail, send_notice
 
 # Create your views here.
@@ -32,8 +37,11 @@ class PanelUserView(LoginRequiredMixin, TemplateView):
         id_user = self.request.user.id
 
         context = super(PanelUserView, self).get_context_data(**kwargs)
-        context['form_mt5'] = CreateAccountMt5Form
+        context['form_mt5'] = CreateAccountMt5Form()
         context['accounts'] = AccountMt5.objects.get_account_mt5(id_user)
+        context["pending_vps_checkout"] = PaymentAttempt.objects.filter(
+            user_id=id_user, service="first-payment", target_payment_id=0, status=PaymentAttempt.Status.OPEN,
+        ).first()
 
         # Mostramos mensajes avisando de nuevos importes en el panel de usuario
         trader_payment = TraderPayment.objects.unpaid_trader_payments(self.request.user.id)
@@ -48,15 +56,24 @@ class PanelUserView(LoginRequiredMixin, TemplateView):
         # Agregamos el estado de copytrading a la pagina de panel de control
         context['copytrading'] = False
         context['vps'] = False
-        if context['accounts'] and self.request.user.subscriber == True:
-            status = context['accounts'][0].status
-            if status == '1':
+        mode = trading_backend()
+        permitted = service_user_allowed(self.request.user)
+        subscribed = permitted and operational_subscription(self.request.user)
+        can_unsubscribe = can_cancel_subscription(self.request.user)
+        context["can_unsubscribe"] = can_unsubscribe
+        context["can_operate_mt5"] = subscribed
+        context["simulated_trading"] = mode == "simulated" and permitted
+        for account in context["accounts"]:
+            account.can_manage = can_unsubscribe and account_remote_allowed(account)
+        if context['accounts'] and subscribed:
+            account = context['accounts'][0]
+            if account.status == '1' and account.can_manage:
                 context['copytrading'] = True
         # Agregamos el estado de vps a la pagina de panel de control
-        unpaid_payment_vps = VpsPayment.objects.vps_payments_by_status(status="Pagado", id_user=id_user).order_by('-id')
-        if unpaid_payment_vps and self.request.user.subscriber == True:
-            disconnection_date = unpaid_payment_vps[0].expiration + timedelta(days=5)
-            today = date.today()
+        paid_vps = service_transactions(VpsPayment.objects.filter(status="Pagado", id_user=id_user)).order_by("-pk").first()
+        if paid_vps and subscribed:
+            disconnection_date = paid_vps.expiration + timedelta(days=5)
+            today = business_date()
             if today <= disconnection_date:
                 context['vps'] = True
         
@@ -67,24 +84,24 @@ class PanelUserView(LoginRequiredMixin, TemplateView):
         # Paginando los registros de la tabla ganancias semanales
         list_manamegent = AccountManagement.objects.get_account_management(id_user)
         paginator1 = Paginator(list_manamegent, 10)
-        page = self.request.GET.get('page')
+        page = self.request.GET.get('page') or self.request.GET.get('profits_page')
         context['profits'] = paginator1.get_page(page)
         context['profits_pages'] = paginator1.num_pages
         
         # Paginando los trades de la cuenta madre
-        paginator2 = Paginator(trading_history() or [], 10)
-        context['operations'] = paginator2.get_page(self.request.GET.get('page2'))
+        history = trading_history() if mode == "test" or subscribed else None
+        context["mother_history_available"] = isinstance(history, list)
+        paginator2 = Paginator(history if isinstance(history, list) else [], 10)
+        context['operations'] = paginator2.get_page(self.request.GET.get('page2') or self.request.GET.get('mother_page'))
         context['operations_pages'] = paginator2.num_pages
 
         operations = AccountOperation.objects.filter(
             id_account_mt5__id_user_id=id_user,
         ).order_by("-id")
         paginator3 = Paginator(operations, 10)
-        context["operations2"] = paginator3.get_page(self.request.GET.get("page3"))
+        context["operations2"] = paginator3.get_page(self.request.GET.get("page3") or self.request.GET.get("operations_page"))
         context["operations2_pages"] = paginator3.num_pages
 
-        # Agregamos un range para que se muestre una cantidad especifica de botones en el paginador en html.
-        context['range'] = range(1, 9)
         return context
 
     # Enviamos los datos a cambiar con fecth
@@ -121,6 +138,14 @@ class AdditionalPlansView(LoginRequiredMixin, TemplateView):
     template_name = 'vps/additional-plans.html'
     login_url = reverse_lazy('users_app:user_login')
 
+    def get_context_data(self, **kwargs):
+        attempts = PaymentAttempt.objects.filter(
+            user=self.request.user, target_payment_id=0, status=PaymentAttempt.Status.OPEN,
+            service__in=["forex-plan", "stock-plan"],
+        )
+        pending = {attempt.plan or "stock": attempt for attempt in attempts}
+        return super().get_context_data(pending_plans=pending, **kwargs)
+
 
 
 PANEL_URL = reverse_lazy("vps_app:panel_user")
@@ -129,6 +154,12 @@ LOGIN_URL = reverse_lazy("users_app:user_login")
 
 def lock_active_user(request):
     return get_object_or_404(User.objects.select_for_update(), pk=request.user.pk, is_active=True)
+
+
+def can_cancel_subscription(user):
+    return service_user_allowed(user) and user.subscriber and (
+        not settings.MANUAL_SANDBOX or operational_subscription(user)
+    )
 
 
 @method_decorator(sensitive_post_parameters(), name="dispatch")
@@ -204,7 +235,7 @@ class UnsubscriberView(LoginRequiredMixin, View):
 
     def post(self, request):
         user = request.user
-        if not user.is_active or not user.subscriber:
+        if not can_cancel_subscription(user):
             return redirect(PANEL_URL)
         for account in list(AccountMt5.objects.get_account_mt5(user.pk)):
             if not archive_mt5_account(account, user):
@@ -213,13 +244,14 @@ class UnsubscriberView(LoginRequiredMixin, View):
 
         with transaction.atomic():
             user = lock_active_user(request)
-            if (not user.subscriber or pending_actions(user).exists()
+            if (not can_cancel_subscription(user) or pending_actions(user).exists()
                     or AccountMt5.objects.get_account_mt5(user.pk).exists()):
                 return redirect(PANEL_URL)
 
-            user.subscriber = False
-            user.save(update_fields=["subscriber"])
             VpsPayment.objects.vps_payments_by_status("Pagar", user.pk).update(status="Cancelado")
+            user.subscriber = False
+            user.due_payments = outstanding_mt5(user)
+            user.save(update_fields=["subscriber", "due_payments"])
 
         messages.success(request, "Se ha dado de baja con éxito.")
         mail = create_mail(user.email, "SE HA DADO DE BAJA DE VPS+COPYTRADING", "vps/notify-unsubscribe.html", {})

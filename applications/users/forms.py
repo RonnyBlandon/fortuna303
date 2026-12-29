@@ -1,3 +1,4 @@
+from fortuna_303.manual import LocalCaptchaFormMixin
 from django import forms
 from django.contrib.auth import authenticate, password_validation
 from django.core.exceptions import ValidationError
@@ -11,8 +12,11 @@ def widget(widget_type, placeholder):
     return widget_type(attrs={"class": "form-register__input", "placeholder": placeholder})
 
 
-def password_field(placeholder):
-    return forms.CharField(strip=False, max_length=128, widget=widget(forms.PasswordInput, placeholder))
+def password_field(label):
+    return forms.CharField(
+        label=label, strip=False, max_length=128,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
 
 
 def validate_new_password(form, user):
@@ -38,7 +42,7 @@ def validate_new_password(form, user):
         form.add_error("password2", error)
 
 
-class UserRegisterForm(forms.ModelForm):
+class UserRegisterForm(LocalCaptchaFormMixin, forms.ModelForm):
     password1 = password_field("Contraseña")
     password2 = password_field("Repetir contraseña")
     captcha = ReCaptchaField(widget=ReCaptchaV3(action="register"))
@@ -68,9 +72,10 @@ class UserRegisterForm(forms.ModelForm):
         return data
 
 
-class UserLoginForm(forms.Form):
-    email = forms.CharField(max_length=60, widget=widget(forms.EmailInput, "Correo electrónico"))
-    password = forms.CharField(strip=False, widget=widget(forms.PasswordInput, "Contraseña"))
+class UserLoginForm(LocalCaptchaFormMixin, forms.Form):
+    email = forms.CharField(label="Correo electrónico", max_length=60, widget=forms.EmailInput(attrs={"autocomplete": "username"}))
+    password = forms.CharField(label="Contraseña", strip=False,
+                               widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
     captcha = ReCaptchaField(widget=ReCaptchaV3(action="login"))
 
     def __init__(self, *args, request, **kwargs):
@@ -101,19 +106,25 @@ class NewPasswordForm(forms.Form):
 
 
 class UpdatePasswordForm(NewPasswordForm):
-    password3 = forms.CharField(strip=False, widget=widget(forms.PasswordInput, "Contraseña anterior"))
+    password3 = forms.CharField(
+        label="Contraseña actual", strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}),
+    )
+    field_order = ("password3", "password1", "password2")
 
 
 class VerificationForm(forms.Form):
     validation_code = forms.CharField(
-        min_length=6, max_length=6, widget=widget(forms.TextInput, "Código de verificación"),
+        label="Código de verificación", min_length=6, max_length=6,
+        widget=forms.TextInput(attrs={"autocomplete": "one-time-code"}),
     )
 
 
-class EmailPasswordForm(forms.Form):
-    email = forms.EmailField(max_length=60, widget=widget(forms.EmailInput, "Correo electrónico"))
+class EmailPasswordForm(LocalCaptchaFormMixin, forms.Form):
+    email = forms.EmailField(label="Correo electrónico", max_length=60,
+                             widget=forms.EmailInput(attrs={"autocomplete": "email"}))
     captcha = ReCaptchaField(widget=ReCaptchaV3(action="recover"))
 
 
 class ChangePasswordForm(NewPasswordForm, VerificationForm):
-    pass
+    field_order = ("validation_code", "password1", "password2")

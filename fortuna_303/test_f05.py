@@ -345,13 +345,13 @@ class ProviderContractTests(SimpleTestCase):
         api = SimpleNamespace(
             metatrader_account_api=SimpleNamespace(
                 get_account=AsyncMock(return_value=remote),
-                get_accounts=AsyncMock(return_value=[SimpleNamespace(id="synthetic-master")]),
+                get_accounts_with_infinite_scroll_pagination=AsyncMock(return_value=[SimpleNamespace(id="synthetic-master")]),
             ),
             close=Mock(),
         )
         subscriber = {"_id": remote.id, "subscriptions": [{"strategyId": "synthetic-strategy", "multiplier": 1}]}
         configuration = SimpleNamespace(
-            get_strategies=AsyncMock(return_value=[{"accountId": "synthetic-master", "_id": "synthetic-strategy"}]),
+            get_strategies_with_infinite_scroll_pagination=AsyncMock(return_value=[{"accountId": "synthetic-master", "_id": "synthetic-strategy"}]),
             update_subscriber=AsyncMock(), get_subscriber=AsyncMock(return_value=subscriber),
         )
         with (patch.object(metaapi, "metaapi_client", return_value=api),
@@ -425,12 +425,15 @@ class BillingTests(TestCase):
         self.assertTrue(billing.has_overdue_debt(self.user, Mt5Action.Kind.TRADER, FRIDAY))
 
     def test_vps_grace_boundary_and_previously_paid_period(self):
-        expiration = FRIDAY - timedelta(days=5)
-        pay(VpsPayment, self.user, expiration, status="Pagar")
+        paid_until = FRIDAY - timedelta(days=5)
+        next_expiration = date(2026, 12, 1)
+        pay(VpsPayment, self.user, paid_until)
+        pay(VpsPayment, self.user, next_expiration, created_date=paid_until, status="Pagar")
+        self.assertFalse(billing.has_overdue_debt(self.user, Mt5Action.Kind.VPS, paid_until))
         self.assertFalse(billing.has_overdue_debt(self.user, Mt5Action.Kind.VPS, FRIDAY))
         tomorrow = FRIDAY + timedelta(days=1)
         self.assertTrue(billing.has_overdue_debt(self.user, Mt5Action.Kind.VPS, tomorrow))
-        pay(VpsPayment, self.user, expiration)
+        pay(VpsPayment, self.user, next_expiration, created_date=paid_until)
         self.assertFalse(billing.has_overdue_debt(self.user, Mt5Action.Kind.VPS, tomorrow))
 
     def test_failed_invoice_insert_does_not_send_notification_and_can_retry(self):

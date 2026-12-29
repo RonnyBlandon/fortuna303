@@ -1,39 +1,20 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %} Cambiar contraseña {% endblock title %}
-
-{% block css %} {% static 'css/register.css' %} {% endblock css %}
-
+{% block title %}Activa tu cuenta{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/register.css' %}">{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
-
-<!--Titulo de la pagina-->
-
-<h1 class="title">Cambiar contraseña</h1>
-
-<!--Formulario de registro-->
-    
-<div class="container-form">
-    <form class="form-register" method="post"> {% csrf_token %}
-    
-        <hr>
-        {{ form.non_field_errors }}
-        {{form.validation_code.errors}}
-        <div class="form__container">
-            <p>Ingrese su código de verificación que se le envió a su correo electrónico.</p>
-        </div>
-        
-        <label class="form-register__label"><img src="{% static 'img/icono-contraseña.svg' %}" alt="icono-contraseña">
-            {{form.validation_code}}</label>
-
-
-        <input class="form-register__input-submit" type="submit" value="Verificar">
-        <p><a href="{% url 'users_app:user_email_password' %}">Solicitar un nuevo código</a></p>
-    
-        <hr>
+<div class="auth-layout">
+    {% include 'includes/auth-intro.html' %}
+    <div class="container-form">
+    <form class="form-register card" method="post">
+        {% csrf_token %}
+        <p class="eyebrow">Mi cuenta</p>
+        <h1>Activa tu cuenta</h1>
+        <p class="muted">Ingresa el código de seis caracteres que recibiste en tu correo.</p>
+        {% include 'includes/form-fields.html' %}
+        <button class="button" type="submit">Verificar código</button>
+        <p><a href="{% url 'users_app:user_email_password' %}">Solicitar otro código</a></p>
     </form>
-</div class="container-form">
-
-{% include 'includes/footer.html' %}
-{% endblock content %}
+</div>
+</div>
+{% endblock %}

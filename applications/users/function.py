@@ -1,8 +1,7 @@
 """Funciones extras de python para la aplicacion users."""
 import logging
-from smtplib import SMTPException
-
-from django.core.mail import EmailMultiAlternatives, send_mail
+from django.conf import settings
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.template.loader import get_template
 from fortuna_303.settings.secrets import get_secret
 
@@ -12,15 +11,18 @@ logger = logging.getLogger(__name__)
 
 def send_notice(send, *args):
     try:
-        send(*args)
-    except (SMTPException, OSError):
-        logger.warning("No se pudo enviar un correo de seguridad de Fortuna303.")
+        return send(*args)
+    except (OSError, ValueError):
+        logger.warning("No se pudo enviar un correo de Fortuna303.")
+        return 0
 
 
 def notification_admin_by_mail(affair: str, message: str):
-    # Enviamos un correo de notificación de un evento
+    if settings.MANUAL_SANDBOX and settings.MANUAL_SMTP_RECIPIENTS:
+        address = "fortuna@example.invalid"
+        return EmailMessage(affair, message, address, [address]).send(using="local_console")
     email_remitente = get_secret("EMAIL")
-    send_mail(affair, message, email_remitente, [email_remitente,])
+    return EmailMessage(affair, message, email_remitente, [email_remitente]).send()
 
 
 def create_mail(user_mail, subject, template_name, context):

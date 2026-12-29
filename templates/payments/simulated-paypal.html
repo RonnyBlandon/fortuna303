@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+
+{% block title %}Aprobación PayPal simulada{% endblock %}
+{% block content %}
+<section class="card">
+    <h1>Aprobación PayPal simulada</h1>
+    <p>{{ attempt.description }} · USD {{ attempt.amount }}</p>
+    <form method="post" class="actions">
+        {% csrf_token %}
+        <button type="submit" name="decision" value="approve" class="button">Aprobar pago simulado</button>
+        <button type="submit" name="decision" value="void">Anular orden simulada</button>
+    </form>
+</section>
+{% endblock %}

@@ -1,4 +1,5 @@
 from asyncio import run, timeout
+from datetime import UTC
 import logging
 
 from cryptography.fernet import InvalidToken
@@ -10,12 +11,15 @@ from django.views.decorators.debug import sensitive_variables
 from metaapi_cloud_sdk import CopyFactory, MetaApi
 from metaapi_cloud_sdk.clients.error_handler import NotFoundException
 
-from applications.payments.products import outstanding_mt5
+from applications.payments.products import operational_subscription, outstanding_mt5
 from applications.users.models import User
+from fortuna_303.business_time import business_now
 from fortuna_303.settings.secrets import get_secret
 
 from .functions import decrypt_password
 from .models import ARCHIVED, AccountMt5, Mt5Action
+from .service_environment import account_remote_allowed, remote_allowed, require_remote, service_user_allowed, trading_backend
+from .simulated_trading import SimulatedCopyFactory, SimulatedMetaApi, fake_identity
 
 
 logger = logging.getLogger(__name__)
@@ -23,7 +27,12 @@ REMOVALS = {Mt5Action.Kind.ARCHIVE, Mt5Action.Kind.VPS, Mt5Action.Kind.TRADER}
 
 
 def metaapi_client():
-    return MetaApi(get_secret("METAAPI_TOKEN"), {"retryOpts": {"retries": 0}})
+    mode = trading_backend()
+    if mode == "simulated":
+        return SimulatedMetaApi()
+    if mode == "live":
+        return MetaApi(get_secret("METAAPI_TOKEN"), {"retryOpts": {"retries": 0}})
+    raise PermissionDenied("MetaApi está deshabilitado en este entorno.")
 
 
 def verify_remote_account(account, remote_id, login=None, server=None):
@@ -38,7 +47,7 @@ async def create_server_mt5(name, login, password, server, level, request, *, ta
     api = metaapi_client()
     try:
         async with timeout(180):
-            profiles = await api.provisioning_profile_api.get_provisioning_profiles()
+            profiles = await api.provisioning_profile_api.get_provisioning_profiles_with_infinite_scroll_pagination({})
             profile = next((item for item in profiles if item.name == server.split("-")[0]), None)
             payload = {
                 "name": name, "type": "cloud", "login": login, "platform": "mt5", "region": "new-york",
@@ -70,18 +79,22 @@ async def create_server_mt5(name, login, password, server, level, request, *, ta
 
 
 async def configure_copyfactory(slave_account_id):
+    require_remote(slave_account_id)
     api = metaapi_client()
     try:
         async with timeout(90):
-            configuration = CopyFactory(get_secret("METAAPI_TOKEN")).configuration_api
-            providers = await api.metatrader_account_api.get_accounts(
+            configuration = (
+                SimulatedCopyFactory() if trading_backend() == "simulated"
+                else CopyFactory(get_secret("METAAPI_TOKEN")).configuration_api
+            )
+            providers = await api.metatrader_account_api.get_accounts_with_infinite_scroll_pagination(
                 accounts_filter={"copyFactoryRoles": ["PROVIDER"]},
             )
             slave = await api.metatrader_account_api.get_account(slave_account_id)
             verify_remote_account(slave, slave_account_id)
             if not providers or "SUBSCRIBER" not in (slave.copy_factory_roles or []):
                 raise ValueError("Faltan roles de CopyFactory.")
-            strategies = await configuration.get_strategies()
+            strategies = await configuration.get_strategies_with_infinite_scroll_pagination()
             strategy = next((item for item in strategies if item["accountId"] == providers[0].id), None)
             if strategy is None:
                 raise ValueError("El proveedor CopyFactory requiere una estrategia configurada.")
@@ -101,6 +114,7 @@ async def configure_copyfactory(slave_account_id):
 
 
 async def delete_server_mt5(account_id, *, login, server):
+    require_remote(account_id)
     api = metaapi_client()
     try:
         async with timeout(90):
@@ -116,6 +130,7 @@ async def delete_server_mt5(account_id, *, login, server):
 
 
 async def remote_account_absent(account_id):
+    require_remote(account_id)
     api = metaapi_client()
     try:
         async with timeout(30):
@@ -154,12 +169,15 @@ def same_account(action, account):
 
 
 def finish_action(action):
-    action.finished_at = timezone.now()
+    action.finished_at = (
+        business_now().astimezone(UTC).replace(tzinfo=None)
+        if trading_backend() == "simulated" else timezone.now()
+    )
     action.save(update_fields=["finished_at"])
 
 
 def unique_remote_reference(remote_id, account_id):
-    return bool(remote_id) and not AccountMt5.objects.filter(
+    return remote_allowed(remote_id) and not AccountMt5.objects.filter(
         id_client_metaapi=remote_id,
     ).exclude(pk=account_id).exists()
 
@@ -183,11 +201,13 @@ def provision_mt5(user, login, password, server, request, *, account=None):
     kind = Mt5Action.Kind.RECONNECT if account else Mt5Action.Kind.CREATE
     with transaction.atomic():
         user = User.objects.select_for_update().get(pk=user.pk)
-        if not user.is_active or not user.subscriber:
+        if not service_user_allowed(user) or not operational_subscription(user):
             return False
         if account:
             account = AccountMt5.objects.select_for_update().get(pk=account.pk, id_user=user)
-            if account.status != "0" or not account.reconnect or outstanding_mt5(user):
+            if (account.status != "0" or not account.reconnect or outstanding_mt5(user)
+                    or not account_remote_allowed(account)
+                    or not unique_remote_reference(account.id_client_metaapi, account.pk)):
                 return False
             login, server = account.login, account.server
             try:
@@ -197,16 +217,27 @@ def provision_mt5(user, login, password, server, request, *, account=None):
                 return False
         elif user.due_payments or AccountMt5.objects.get_account_mt5(user.pk).exists():
             return False
+        simulated = trading_backend() == "simulated"
+        if simulated and not fake_identity(server, password):
+            return False
         normalized_login = login.lstrip("0")
         lock_reference("login", normalized_login)
         login_claim = {"login__regex": f"^0*{normalized_login}$", "server__iexact": server}
+        pending = pending_actions(user).first()
         if (not normalized_login.isascii() or not normalized_login.isdecimal()
                 or AccountMt5.objects.filter(**login_claim).exclude(status=ARCHIVED).exclude(
                     pk=account.pk if account else None,
                 ).exists()
-                or Mt5Action.objects.filter(**login_claim, finished_at__isnull=True).exists()):
+                or Mt5Action.objects.filter(**login_claim, finished_at__isnull=True).exclude(
+                    pk=pending.pk if pending else None,
+                ).exists()):
             return False
-        action = reserve_action(user, kind, account=account, login=login, server=server)
+        if pending and simulated and pending.kind == kind and pending.login == login and pending.server == server and (
+            same_account(pending, account) if account else pending.account_id is None
+        ):
+            action = pending
+        else:
+            action = reserve_action(user, kind, account=account, login=login, server=server)
         if action is None:
             return False
 
@@ -228,7 +259,7 @@ def provision_mt5(user, login, password, server, request, *, account=None):
         with transaction.atomic():
             user = User.objects.select_for_update().get(pk=user.pk)
             action = Mt5Action.objects.select_for_update().get(pk=action.pk)
-            if action.finished_at or not user.is_active or not user.subscriber:
+            if action.finished_at or not service_user_allowed(user) or not operational_subscription(user):
                 report_pending(action)
                 return False
             lock_reference("remote", remote_id)
@@ -267,13 +298,17 @@ def reconnect_mt5_account(account, user, request):
 def confirm_removal(action, *, new):
     if action.kind not in REMOVALS:
         raise ValueError("La acción no corresponde a un retiro.")
+    if not service_user_allowed(action.user):
+        return False
     remote_id = action.previous_remote_id
     if not remote_id:
         return action.kind == Mt5Action.Kind.ARCHIVE
+    if action.account is None or not account_remote_allowed(action.account):
+        return False
     if not unique_remote_reference(remote_id, action.account_id):
         return False
     try:
-        if new:
+        if new or trading_backend() == "simulated":
             run(delete_server_mt5(remote_id, login=action.login, server=action.server))
             return True
         if run(remote_account_absent(remote_id)):
@@ -290,7 +325,9 @@ def archive_mt5_account(account, user, *, check=None):
     with transaction.atomic():
         user = User.objects.select_for_update().get(pk=user.pk)
         account = AccountMt5.objects.select_for_update().get(pk=account.pk, id_user=user)
-        if not user.is_active or not user.subscriber or (check and not check(user)):
+        if (not service_user_allowed(user) or not user.subscriber
+                or (trading_backend() == "simulated" and not account_remote_allowed(account))
+                or (check and not check(user))):
             return False
         if account.status == ARCHIVED:
             return True

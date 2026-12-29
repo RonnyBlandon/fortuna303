@@ -1,0 +1,18 @@
+[Unit]
+Description=Fortuna303 automatic job %i
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fortuna303
+Group=fortuna303
+WorkingDirectory=/srv/fortuna303/app
+EnvironmentFile=/etc/fortuna303/fortuna303.env
+ExecStart=/srv/fortuna303/venv/bin/python -B -m scripts_de_fortuna303.%i
+TimeoutStartSec=45min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0027

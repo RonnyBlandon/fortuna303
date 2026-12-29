@@ -1,12 +1,23 @@
-const paymentMethods = document.querySelectorAll('#form-payment input[name="payment-method"]');
+const pendingForms = document.querySelectorAll('form[data-pending-text]');
 
-function highlightPaymentMethod() {
-    for (const method of paymentMethods) {
-        method.closest('label').classList.toggle('input-radio-checked', method.checked);
-    }
-}
+for (const form of pendingForms) {
+    const button = form.querySelector('button[type="submit"]');
+    const initialText = button.textContent;
+    const initiallyDisabled = button.disabled;
 
-for (const method of paymentMethods) {
-    method.addEventListener('change', highlightPaymentMethod);
+    form.addEventListener('submit', (event) => {
+        if (button.disabled) {
+            event.preventDefault();
+            return;
+        }
+        button.disabled = true;
+        button.textContent = form.dataset.pendingText;
+        form.setAttribute('aria-busy', 'true');
+    });
+
+    window.addEventListener('pageshow', () => {
+        button.disabled = initiallyDisabled;
+        button.textContent = initialText;
+        form.removeAttribute('aria-busy');
+    });
 }
-highlightPaymentMethod();

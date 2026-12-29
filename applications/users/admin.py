@@ -36,9 +36,10 @@ class FortunaUserAdmin(SuperuserWriteMixin, UserAdmin):
     search_fields = ("name", "last_name", "email")
     list_filter = ("is_active", "subscriber", "due_payments")
     ordering = ("email",)
+    readonly_fields = ("id_customer_stripe", "sandbox_buyer")
     fieldsets = (
         (None, {"fields": ("email", "password", "name", "last_name")}),
-        ("Servicio", {"fields": ("level", "subscriber", "due_payments", "id_customer_stripe")}),
+        ("Servicio", {"fields": ("level", "subscriber", "due_payments", "id_customer_stripe", "sandbox_buyer")}),
         ("Permisos", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
     )
     add_fieldsets = (

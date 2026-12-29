@@ -1,52 +1,31 @@
 {% load static %}
-
-<!--menu-principal-->
-
-<header class="box-menu">
-    <nav class="menu">
-        <button class="menu__btn-bars"><img src="{% static 'img/menu-bars.svg' %}" alt="menu-bars"></button>
-    
-        <a class="menu__link-logo" href="{% url 'home_app:home' %}">
-            <img class="menu__img-logo" src="{% static 'img/logo.png' %}" alt="logo">
+<header class="site-header">
+    <nav class="site-nav" aria-label="Navegación principal">
+        <a class="brand" href="{% url 'home_app:home' %}">
+            <img src="{% static 'img/logo.png' %}" alt="Fortuna303" width="160">
         </a>
-    
-        <ul class="menu__list">
-            <li><a href="{% url 'home_app:home' %}">Inicio</a></li>
-            <li><a href="{% url 'home_app:how_work' %}">¿Cómo funciona?</a></li>
-            <li><a href="{% url 'home_app:contact' %}">Contacto</a></li>
-        </ul>
-    
-        <ul class="menu__list-responsive">
-            <li><a href="{% url 'home_app:home' %}">Inicio</a></li>
-            <li><a href="{% url 'home_app:how_work' %}">¿Cómo funciona?</a></li>
-            <li><a href="{% url 'home_app:contact' %}">Contacto</a></li>
-        </ul>
-    
-        {% if not user.is_anonymous %}
-        <ul class="menu__user menu__list ">
-            <li><a href="{% url 'vps_app:panel_user' %}">Panel de Usuario</a></li>
-            <li><a href="{% url 'vps_app:additional_plans' %}">Planes Adicionales</a></li>
-            <li><a href="{% url 'payments_app:payments' %}">Pagos</a></li>
-            <li><a href="{% url 'users_app:update_password' %}">Cambiar Contraseña</a></li>
-            <li>
+        <button class="nav-toggle" type="button" aria-label="Abrir navegación" aria-expanded="false" aria-controls="public-navigation">☰</button>
+        <div class="public-nav" id="public-navigation">
+            <a href="{% url 'home_app:home' %}"{% if request.resolver_match.view_name == 'home_app:home' %} aria-current="page"{% endif %}>Inicio</a>
+            <a href="{% url 'home_app:how_work' %}"{% if request.resolver_match.view_name == 'home_app:how_work' %} aria-current="page"{% endif %}>Cómo funciona</a>
+            <a href="{% url 'home_app:contact' %}"{% if request.resolver_match.view_name == 'home_app:contact' %} aria-current="page"{% endif %}>Contacto</a>
+        </div>
+        {% if user.is_authenticated %}
+        <details class="account-nav">
+            <summary>Mi cuenta</summary>
+            <div class="account-links">
+                <a href="{% url 'vps_app:panel_user' %}">Panel de usuario</a>
+                <a href="{% url 'vps_app:additional_plans' %}">Planes adicionales</a>
+                <a href="{% url 'payments_app:payments' %}">Mis pagos</a>
+                <a href="{% url 'users_app:update_password' %}">Cambiar contraseña</a>
                 <form method="post" action="{% url 'users_app:user_logout' %}">
                     {% csrf_token %}
-                    <button type="submit" class="menu__logout">Cerrar Sesión</button>
+                    <button class="link-button" type="submit">Cerrar sesión</button>
                 </form>
-            </li>
-        </ul>
-
-        <button class="menu__btn-profile">
-            <img src="{% static 'img/menu-profile.svg' %}" alt="menu-profile">
-        </button>
+            </div>
+        </details>
         {% else %}
-        <a href="{% url 'users_app:user_login' %}">
-            <button class="menu__btn-profile">
-                <img src="{% static 'img/menu-profile.svg' %}" alt="menu-profile">
-            </button>
-        </a>
+        <a class="button button-outline" href="{% url 'users_app:user_login' %}">Acceder ↗</a>
         {% endif %}
     </nav>
 </header>
-
-<script src="{% static 'js/menu.js' %}"></script>

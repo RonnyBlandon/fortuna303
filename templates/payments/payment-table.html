@@ -1,0 +1,46 @@
+<section class="card" id="{{ section_id }}" aria-labelledby="{{ section_id }}-title">
+    <h2 id="{{ section_id }}-title">{{ title }}</h2>
+    {% if page %}
+    <div class="table-scroll" role="region" tabindex="0" aria-labelledby="{{ section_id }}-title">
+        <table class="data-table">
+            <thead><tr>
+                <th scope="col">Factura</th>
+                {% if not renewal %}<th scope="col">Plan</th>{% endif %}
+                <th scope="col">Fecha</th>
+                <th scope="col">Vencimiento</th>
+                <th scope="col">Total</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Método</th>
+                <th scope="col">Referencia</th>
+            </tr></thead>
+            <tbody>
+                {% for payment in page %}
+                <tr>
+                    <td>#{{ payment.id }}</td>
+                    {% if not renewal %}<td>{{ payment.plan_type }}</td>{% endif %}
+                    <td>{{ payment.created_date|date:"d M Y" }}</td>
+                    <td>{{ payment.expiration|date:"d M Y" }}</td>
+                    <td>{{ payment.total|floatformat:2 }} USD</td>
+                    <td>
+                        {% if payment.status == 'Pagar' %}
+                        {% if renewal %}
+                        <a class="btn-pay" href="{% url 'payments_app:payment_renewal' renewal payment.id %}">Pagar</a>
+                        {% else %}
+                        <a class="btn-pay" href="{% url 'payments_app:payment_renewal' payment.renewal payment.id %}">Pagar</a>
+                        {% endif %}
+                        {% else %}
+                        <span class="status-pill{% if payment.status == 'Pagado' %} paid{% endif %}">{{ payment.status }}</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ payment.payment_method|default:"—" }}</td>
+                    <td class="reference">{{ payment.transaction_id|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include 'includes/pagination.html' %}
+    {% else %}
+    <p class="empty">Todavía no hay facturas para este servicio.</p>
+    {% endif %}
+</section>

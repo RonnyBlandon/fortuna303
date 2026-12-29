@@ -1,13 +1,13 @@
-from datetime import date
 from decimal import Decimal
 from django.db import models
 from applications.payments.functions import expiration_vps
+from fortuna_303.business_time import business_date
 
 class VpsPaymentManager(models.Manager):
     """ Procedimientos para VpsPayment """
 
-    def save_payment_vps(self, total: Decimal, id_user, payment_method: str, transaction_id: str):
-        date_now = date.today() # Sacamos la fecha que se genero el pago
+    def save_payment_vps(self, total: Decimal, id_user, payment_method: str, transaction_id: str, environment):
+        date_now = business_date()
         expiration = expiration_vps(date_now)
 
         # guardamos en la base de datos
@@ -18,7 +18,8 @@ class VpsPaymentManager(models.Manager):
             status='Pagado',
             id_user=id_user,
             payment_method=payment_method,
-            transaction_id=transaction_id
+            transaction_id=transaction_id,
+            transaction_environment=environment,
         )
         payment.save(using=self.db)
         return payment
@@ -68,8 +69,8 @@ class TraderPaymentManager(models.Manager):
 class ForexPlanPaymentManager(models.Manager):
     """ Procedimientos para ForexPlanPayment """
 
-    def save_payment_forex(self, total: Decimal, id_user, payment_method: str, transaction_id: str, plan_type: str):
-        date_now = date.today()
+    def save_payment_forex(self, total: Decimal, id_user, payment_method: str, transaction_id: str, plan_type: str, environment):
+        date_now = business_date()
         from dateutil.relativedelta import relativedelta
         expiration = date_now + relativedelta(months=1)
 
@@ -81,6 +82,7 @@ class ForexPlanPaymentManager(models.Manager):
             id_user=id_user,
             payment_method=payment_method,
             transaction_id=transaction_id,
+            transaction_environment=environment,
             plan_type=plan_type
         )
         payment.save(using=self.db)
@@ -101,8 +103,8 @@ class ForexPlanPaymentManager(models.Manager):
 class StockPlanPaymentManager(models.Manager):
     """ Procedimientos para StockPlanPayment """
 
-    def save_payment_stock(self, total: Decimal, id_user, payment_method: str, transaction_id: str):
-        date_now = date.today()
+    def save_payment_stock(self, total: Decimal, id_user, payment_method: str, transaction_id: str, environment):
+        date_now = business_date()
         from dateutil.relativedelta import relativedelta
         expiration = date_now + relativedelta(years=1)
 
@@ -113,7 +115,8 @@ class StockPlanPaymentManager(models.Manager):
             status='Pagado',
             id_user=id_user,
             payment_method=payment_method,
-            transaction_id=transaction_id
+            transaction_id=transaction_id,
+            transaction_environment=environment,
         )
         payment.save(using=self.db)
         return payment

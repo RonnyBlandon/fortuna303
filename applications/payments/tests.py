@@ -1,10 +1,6 @@
 
-import hashlib
-import hmac
-import json
-import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
 from unittest.mock import Mock, patch
@@ -23,14 +19,13 @@ from applications.vps.models import AccountManagement, AccountMt5
 from fortuna_303.legacy_trader_fixtures import legacy_trader_ownership
 
 from .checkout import bind_order, record_result, reserve, start_checkout
+from .environment import PaymentEnvironment
 from .models import ForexPlanPayment, PaymentAttempt, StockPlanPayment, TraderPayment, VpsPayment
 from .protocol import InvalidPayment, parse_reference
-from .stripe import stripe_customer
-from stripe import StripeObject
 
 
 TEST_SECRETS = {
-    **settings.FORTUNA_SECRETS, "STRIPE_ENDPOINT_SECRET": "synthetic-signature-key",
+    **settings.FORTUNA_SECRETS,
     "PAYPAL_CLIENT_ID": "synthetic-client", "PAYPAL_CLIENT_SECRET": "synthetic-secret",
     "PAYPAL_MERCHANT_ID": "SYNTHETC23456", "PAYPAL_WEBHOOK_ID": "SYNTHETICWEBHOOK",
 }
@@ -61,15 +56,19 @@ def management(user, model=AccountManagement):
 
 
 def make_attempt(user, provider, service="first-payment", payment_id=None, plan="inicio", suffix="a"):
-    attempt = reserve(user.pk, service, plan, payment_id, provider)
+    attempt = reserve(user.pk, service, plan, payment_id, "paypal")
+    bind_order(attempt, f"ORDER{suffix.upper()}")
     if provider == "stripe":
+        # Simula un registro anterior al retiro, no un checkout operativo.
+        attempt.provider = provider
+        attempt.environment = PaymentEnvironment.UNKNOWN
+        attempt.provider_order = f"cs_{suffix}"
         attempt.provider_customer = f"cus_{suffix}"
-        attempt.save(update_fields=["provider_customer"])
-    bind_order(attempt, f"cs_{suffix}" if provider == "stripe" else f"ORDER{suffix.upper()}")
+        attempt.save(update_fields=["provider", "environment", "provider_order", "provider_customer"])
     return attempt
 
 
-def paypal_order(attempt, status="APPROVED", capture=None):
+def paypal_order(attempt, status="APPROVED", capture=None, capture_id="CAPTURESYNTHETIC"):
     unit = {
         "reference_id": attempt.reference, "custom_id": attempt.reference,
         "payee": {"merchant_id": "SYNTHETC23456"},
@@ -77,7 +76,7 @@ def paypal_order(attempt, status="APPROVED", capture=None):
     }
     if capture:
         unit["payments"] = {"captures": [{
-            "id": "CAPTURESYNTHETIC", "status": capture, "final_capture": True,
+            "id": capture_id, "status": capture, "final_capture": True,
             "amount": dict(unit["amount"]),
         }]}
     return {
@@ -95,31 +94,19 @@ def oauth():
     return response({"access_token": "synthetic-bearer", "token_type": "Bearer"})
 
 
-def stripe_session(attempt, **overrides):
-    return {
-        "object": "checkout.session", "id": attempt.provider_order, "livemode": False, "mode": "payment",
-        "metadata": {"payment_ref": attempt.reference}, "client_reference_id": attempt.reference,
-        "customer": attempt.provider_customer, "currency": "usd", "amount_total": int(attempt.amount * 100),
-        "status": "complete", "payment_status": "paid", "payment_intent": "pi_synthetic",
-        **overrides,
-    }
+def post_paypal(client, attempt, capture_id="CAPTURESYNTHETIC", event="PAYMENT.CAPTURE.COMPLETED"):
+    return client.post(reverse("payments_app:webhook_paypal"), {
+        "id": f"EVENT{attempt.reference}", "event_type": event,
+        "resource": {"id": capture_id, "supplementary_data": {"related_ids": {"order_id": attempt.provider_order}}},
+    }, content_type="application/json", **PAYPAL_HEADERS)
 
 
-def stripe_event(attempt, event_type="checkout.session.completed", event_id="evt_synthetic", **fields):
-    return {
-        "object": "event", "id": event_id, "livemode": False, "type": event_type,
-        "api_version": "2025-09-30.clover",
-        "data": {"object": stripe_session(attempt)},
-        **fields,
-    }
-
-
-def post_stripe(client, event, secret=TEST_SECRETS["STRIPE_ENDPOINT_SECRET"]):
-    payload = json.dumps(event).encode()
-    timestamp = int(time.time())
-    digest = hmac.new(secret.encode(), str(timestamp).encode() + b"." + payload, hashlib.sha256).hexdigest()
-    return client.post(reverse("payments_app:webhook_stripe"), data=payload, content_type="application/json",
-                       HTTP_STRIPE_SIGNATURE=f"t={timestamp},v1={digest}")
+def paypal_webhook_response(url, orders):
+    if url.endswith("/token"):
+        return oauth()
+    if url.endswith("/verify-webhook-signature"):
+        return response({"verification_status": "SUCCESS"})
+    return response(orders[url.rsplit("/", 1)[-1]])
 
 
 class PaymentBoundaryTests(TestCase):
@@ -253,12 +240,15 @@ class PayPalTests(TestCase):
         self.assertEqual(VpsPayment.objects.count(), 1)
 
     def test_manipulated_order_is_rejected_before_capture(self):
-        attempt = make_attempt(self.buyer, "paypal")
-        for field, bad in (
+        cases = (
             ("custom_id", "sum([1, 2])"), ("custom_id", "{'vps': 999}"),
             ("payee", {"merchant_id": "WRONG"}), ("amount", {"currency_code": "EUR", "value": "20.00"}),
             ("amount", {"currency_code": "USD", "value": "21.00"}),
-        ):
+        )
+        for index, (field, bad) in enumerate(cases):
+            buyer = make_user(f"return-manip-{index}")
+            self.client.force_login(buyer)
+            attempt = make_attempt(buyer, "paypal", suffix=str(index))
             order = paypal_order(attempt)
             order["purchase_units"][0][field] = bad
             with (
@@ -292,11 +282,19 @@ class PayPalTests(TestCase):
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, "open")
 
+        with patch("requests.sessions.Session.request") as api:
+            state, link = start_checkout(self.buyer.pk, "first-payment", "inicio", None, "paypal")
+        api.assert_not_called()
+        self.assertEqual(state, "open")
+        self.assertTrue(link.endswith("?checkout=pending"))
+        with patch("requests.sessions.Session.request", side_effect=[oauth(), response(paypal_order(attempt, "VOIDED"))]):
+            self.client.post(reverse("payments_app:paypal_confirmation"), {"token": attempt.provider_order})
+
         def remote(method, url, **kwargs):
             if url.endswith("/v1/oauth2/token"):
                 return oauth()
             if method == "GET":
-                return response(paypal_order(attempt, "VOIDED"))
+                self.fail("El intento anterior ya quedó cerrado.")
             new = PaymentAttempt.objects.get(status="open")
             new.provider_order = "ORDERNEW"
             return response(paypal_order(new, "PAYER_ACTION_REQUIRED"), 201)
@@ -337,102 +335,6 @@ class PayPalTests(TestCase):
         self.assertEqual(VpsPayment.objects.get().transaction_id, "CAPTURESYNTHETIC")
 
 
-@override_settings(FORTUNA_SECRETS=TEST_SECRETS)
-class StripeWebhookTests(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.buyer = make_user("buyer")
-
-    def setUp(self):
-        self.attempt = make_attempt(self.buyer, "stripe")
-
-    def test_stripe_signature_missing_invalid_and_valid_duplicate_events(self):
-        attempt = self.attempt
-        event = stripe_event(attempt)
-        url = reverse("payments_app:webhook_stripe")
-        with (
-            patch("applications.payments.views.retrieve_session", return_value=stripe_session(attempt)) as retrieve,
-            self.captureOnCommitCallbacks(execute=True) as callbacks,
-        ):
-            self.assertEqual(self.client.post(url, event, content_type="application/json").status_code, 400)
-            self.assertEqual(post_stripe(self.client, event, secret="wrong").status_code, 400)
-            retrieve.assert_not_called()
-            for webhook in (event, event, stripe_event(attempt, event_id="evt_other")):
-                self.assertEqual(post_stripe(self.client, webhook).status_code, 200)
-        self.assertEqual(len(callbacks), 1)
-        self.assertEqual(len(mail.outbox), 2)
-        self.assertEqual(VpsPayment.objects.get().transaction_id, "pi_synthetic")
-
-    def test_signed_payload_requires_bound_order_and_matching_current_session(self):
-        attempt = self.attempt
-        event = stripe_event(attempt)
-        for data in (
-            {"customer": "cus_wrong"}, {"amount_total": 1999}, {"currency": "eur"},
-            {"livemode": True}, {"mode": "subscription"}, {"client_reference_id": "wrong"},
-            {"metadata": {"payment_ref": "wrong"}}, {"payment_intent": None}, {"id": "cs_wrong"},
-        ):
-            with (
-                self.subTest(data=data),
-                patch("applications.payments.views.retrieve_session", return_value=stripe_session(attempt, **data)),
-            ):
-                self.assertEqual(post_stripe(self.client, event).status_code, 400)
-        for fields in ({"livemode": True}, {"account": "acct_connect"}):
-            with patch("applications.payments.views.retrieve_session") as retrieve:
-                self.assertEqual(post_stripe(self.client, stripe_event(attempt, **fields)).status_code, 400)
-            retrieve.assert_not_called()
-        self.assertFalse(VpsPayment.objects.exists())
-
-    def test_unpaid_session_then_delayed_confirmation(self):
-        attempt = self.attempt
-        unpaid = stripe_session(attempt, payment_status="unpaid")
-        event = stripe_event(attempt, data={"object": unpaid})
-        with patch("applications.payments.views.retrieve_session", return_value=unpaid):
-            self.assertEqual(post_stripe(self.client, event).status_code, 200)
-            stale = stripe_event(attempt, "checkout.session.async_payment_succeeded")
-            self.assertEqual(post_stripe(self.client, stale).status_code, 503)
-        self.assertFalse(VpsPayment.objects.exists())
-        with patch("applications.payments.views.retrieve_session", return_value=stripe_session(attempt)):
-            succeeded = stripe_event(attempt, "checkout.session.async_payment_succeeded")
-            self.assertEqual(post_stripe(self.client, succeeded).status_code, 200)
-        self.assertEqual(VpsPayment.objects.count(), 1)
-
-    def test_expired_or_failed_attempt_frees_slot_without_credit(self):
-        first = self.attempt
-        for index, (event_type, status) in enumerate((("checkout.session.expired", "expired"),
-                                                      ("checkout.session.async_payment_failed", "complete"))):
-            attempt = first if index == 0 else make_attempt(self.buyer, "stripe", suffix="failed")
-            if index == 1:
-                self.assertNotEqual(attempt.pk, first.pk)
-            expired = stripe_session(attempt, payment_status="unpaid", status=status, payment_intent=None)
-            with patch("applications.payments.views.retrieve_session", return_value=expired):
-                self.assertEqual(post_stripe(self.client, stripe_event(attempt, event_type)).status_code, 200)
-            attempt.refresh_from_db()
-            self.assertEqual(attempt.status, "closed")
-        self.assertFalse(VpsPayment.objects.exists())
-
-    def test_stripe_customer_reference_with_wrong_owner_is_rejected(self):
-        self.buyer.id_customer_stripe = "cus_legacy"
-        self.buyer.save(update_fields=["id_customer_stripe"])
-        remote = StripeObject.construct_from({
-            "object": "customer", "id": "cus_legacy", "email": self.buyer.email, "livemode": False,
-            "metadata": {"fortuna_user": "999999"},
-        }, None)
-        with patch("stripe.Customer.retrieve", return_value=remote) as retrieve:
-            with self.assertRaises(InvalidPayment):
-                stripe_customer(self.buyer.pk)
-        retrieve.assert_called_once_with("cus_legacy")
-        self.buyer.refresh_from_db()
-        self.assertEqual(self.buyer.id_customer_stripe, "cus_legacy")
-
-    def test_legacy_payload_has_no_local_authorization(self):
-        event = stripe_event(self.attempt)
-        event["data"]["object"]["metadata"] = {"custom_id": "first_payment", "id_user": str(self.buyer.pk)}
-        with patch("applications.payments.views.retrieve_session") as retrieve:
-            self.assertEqual(post_stripe(self.client, event).status_code, 200)
-        retrieve.assert_not_called()
-        self.assertFalse(VpsPayment.objects.exists())
-
-
 class AccreditationTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -446,8 +348,7 @@ class AccreditationTests(TestCase):
             ("forex-plan", ForexPlanPayment, "elevate", "97.00", date(2026, 2, 28)),
             ("stock-plan", StockPlanPayment, "inicio", "797.00", date(2027, 1, 31)),
         ]
-        with patch("applications.payments.managers.date") as calendar:
-            calendar.today.return_value = date(2026, 1, 31)
+        with patch("fortuna_303.business_time.business_now", return_value=datetime(2026, 1, 31, 12)):
             for index, (service, model, plan, amount, expiration) in enumerate(cases):
                 with self.subTest(service=service, plan=plan):
                     attempt = make_attempt(self.buyer, "paypal", service, plan=plan, suffix=str(index))
@@ -458,10 +359,12 @@ class AccreditationTests(TestCase):
                     if service == "forex-plan":
                         self.assertEqual(payment.plan_type, plan)
                     with self.assertRaises(InvalidPayment):
-                        reserve(self.buyer.pk, service, plan, None, "stripe")
+                        reserve(self.buyer.pk, service, plan, None, "paypal")
 
     def test_all_renewals_keep_amount_dates_and_enable_reconnection_after_last_debt(self):
-        account = AccountMt5.objects.create(id_user=self.buyer, status="0", reconnect=False)
+        account = AccountMt5.objects.create(
+            id_user=self.buyer, status="0", reconnect=False, id_client_metaapi="synthetic-disconnected",
+        )
         invoices = [
             ("renewal-vps", VpsPayment.objects.create(id_user=self.buyer, **INVOICE)),
             ("renewal-trader", TraderPayment.objects.create(id_user=self.buyer, id_management=management(self.buyer), **INVOICE)),
@@ -470,7 +373,7 @@ class AccreditationTests(TestCase):
         ]
         for index, (service, invoice) in enumerate(invoices):
             with self.subTest(service=service):
-                attempt = make_attempt(self.buyer, "stripe", service, invoice.pk, suffix=str(index))
+                attempt = make_attempt(self.buyer, "paypal", service, invoice.pk, suffix=str(index))
                 reference = f"pi_synthetic_{index}_" + "x" * 45
                 self.assertEqual(record_result(attempt, "paid", reference), "paid")
                 self.assertEqual(record_result(attempt, "paid", reference), "paid")
@@ -485,7 +388,7 @@ class AccreditationTests(TestCase):
         with legacy_trader_ownership():
             invoice = TraderPayment.objects.create(id_user=self.buyer, id_management=management(self.other), **INVOICE)
         with self.assertRaises(InvalidPayment):
-            reserve(self.buyer.pk, "renewal-trader", "inicio", invoice.pk, "stripe")
+            reserve(self.buyer.pk, "renewal-trader", "inicio", invoice.pk, "paypal")
         invoice.refresh_from_db()
         self.assertEqual(invoice.status, "Pagar")
 
@@ -502,7 +405,7 @@ class AccreditationTests(TestCase):
 
     def test_changed_owner_management_amount_or_status_prevents_credit(self):
         target = TraderPayment.objects.create(id_user=self.buyer, id_management=management(self.buyer), **INVOICE)
-        attempt = make_attempt(self.buyer, "stripe", "renewal-trader", target.pk)
+        attempt = make_attempt(self.buyer, "paypal", "renewal-trader", target.pk)
         mutations = (
             ({"total": 21}, {"total": 20}),
             ({"status": "Cancelado"}, {"status": "Pagar"}),
@@ -525,14 +428,14 @@ class AccreditationTests(TestCase):
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, "open")
 
-    def test_unique_references_and_open_slots_include_cross_provider_retries(self):
-        first = make_attempt(self.buyer, "stripe")
+    def test_unique_references_and_open_slots_prevent_duplicate_paypal_attempts(self):
+        first = make_attempt(self.buyer, "paypal")
         same = reserve(self.buyer.pk, "first-payment", "inicio", None, "paypal")
         self.assertEqual(first.pk, same.pk)
         with self.assertRaises(IntegrityError), transaction.atomic():
             PaymentAttempt.objects.create(user=self.buyer, service="first-payment", provider="paypal",
                                           amount=20, description="duplicado")
-        second = reserve(self.other.pk, "first-payment", "inicio", None, "stripe")
+        second = reserve(self.other.pk, "first-payment", "inicio", None, "paypal")
         with self.assertRaises(InvalidPayment):
             bind_order(second, first.provider_order)
         bind_order(second, "cs_other")
@@ -543,7 +446,7 @@ class AccreditationTests(TestCase):
 
     def test_reassigned_invoice_cannot_start_second_checkout(self):
         invoice = VpsPayment.objects.create(id_user=self.buyer, **INVOICE)
-        attempt = make_attempt(self.buyer, "stripe", "renewal-vps", invoice.pk)
+        attempt = make_attempt(self.buyer, "paypal", "renewal-vps", invoice.pk)
         VpsPayment.objects.filter(pk=invoice.pk).update(id_user=self.other)
         with self.assertRaises(InvalidPayment):
             reserve(self.other.pk, "renewal-vps", "inicio", invoice.pk, "paypal")
@@ -562,7 +465,7 @@ class AccreditationTests(TestCase):
         self.assertEqual(VpsPayment.objects.count(), 1)
 
     def test_email_failure_does_not_rollback_credit_or_repeat_notices(self):
-        attempt = make_attempt(self.buyer, "stripe")
+        attempt = make_attempt(self.buyer, "paypal")
         invoice = Mock()
         invoice.send.side_effect = OSError("synthetic")
         with (
@@ -580,36 +483,34 @@ class AccreditationTests(TestCase):
 
 @override_settings(FORTUNA_SECRETS=TEST_SECRETS)
 class ConcurrentWebhooksTests(TransactionTestCase):
-    def test_concurrent_stripe_events_use_independent_postgresql_connections(self):
+    def test_concurrent_paypal_events_use_independent_postgresql_connections(self):
         buyer = make_user("parallel")
-        attempt = make_attempt(buyer, "stripe")
+        attempt = make_attempt(buyer, "paypal")
         barrier = Barrier(2)
+        orders = {attempt.provider_order: paypal_order(attempt, "COMPLETED", "COMPLETED")}
 
-        def fetch(order_id):
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_backend_pid()")
-                backend = cursor.fetchone()[0]
-            barrier.wait(timeout=8)
-            return {**stripe_session(attempt), "synthetic_backend": backend}
+        def fetch(method, url, **kwargs):
+            if method == "GET":
+                barrier.wait(timeout=8)
+            return paypal_webhook_response(url, orders)
 
         def deliver(event):
             try:
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_backend_pid()")
                     backend = cursor.fetchone()[0]
-                result = post_stripe(Client(), event)
+                result = post_paypal(Client(), event)
                 return result.status_code, backend
             finally:
                 connections.close_all()
 
         with (
-            patch("applications.payments.views.retrieve_session", side_effect=fetch),
+            patch("requests.Session.request", side_effect=fetch),
             patch("applications.payments.checkout.notify_payment") as notify,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
-            event = stripe_event(attempt)
-            first = pool.submit(deliver, event)
-            second = pool.submit(deliver, event)
+            first = pool.submit(deliver, attempt)
+            second = pool.submit(deliver, attempt)
             results = [future.result(timeout=20) for future in (first, second)]
         self.assertEqual([status for status, _ in results], [200, 200])
         self.assertEqual(len({backend for _, backend in results}), 2)
@@ -619,8 +520,8 @@ class ConcurrentWebhooksTests(TransactionTestCase):
         self.assertEqual(attempt.status, "paid")
 
     def test_concurrent_distinct_orders_with_one_reference_roll_back_the_duplicate(self):
-        first = make_attempt(make_user("first"), "stripe", suffix="first")
-        second = make_attempt(make_user("second"), "stripe", suffix="second")
+        first = make_attempt(make_user("first"), "paypal", suffix="first")
+        second = make_attempt(make_user("second"), "paypal", suffix="second")
         barrier = Barrier(2)
         save = VpsPayment.objects.save_payment_vps
 
@@ -630,13 +531,13 @@ class ConcurrentWebhooksTests(TransactionTestCase):
 
         def deliver(attempt):
             try:
-                return post_stripe(Client(), stripe_event(attempt, event_id=f"evt_{attempt.provider_order}")).status_code
+                return post_paypal(Client(), attempt).status_code
             finally:
                 connections.close_all()
 
-        sessions = {attempt.provider_order: stripe_session(attempt) for attempt in (first, second)}
+        orders = {attempt.provider_order: paypal_order(attempt, "COMPLETED", "COMPLETED") for attempt in (first, second)}
         with (
-            patch("applications.payments.views.retrieve_session", side_effect=sessions.__getitem__),
+            patch("requests.Session.request", side_effect=lambda method, url, **kw: paypal_webhook_response(url, orders)),
             patch.object(VpsPayment.objects, "save_payment_vps", side_effect=save_simultaneously),
             patch("applications.payments.checkout.notify_payment") as notify,
             ThreadPoolExecutor(max_workers=2) as pool,
@@ -679,7 +580,8 @@ class HistoricalMigrationTests(TransactionTestCase):
         self.assertEqual(TraderPayment.objects.filter(id_user_id=pk, status="Pagar",
                                                      id_management__id_user_id=other.pk).count(), 2)
         self.assertEqual(
-            list(TraderPayment.objects.filter(id_user_id=pk).order_by("pk").values()), historical_payments,
+            list(TraderPayment.objects.filter(id_user_id=pk).order_by("pk").values()),
+            [{**payment, "transaction_environment": "unknown"} for payment in historical_payments],
         )
         self.assertFalse(PaymentAttempt.objects.exists())
         call_command("makemigrations", check=True, dry_run=True, interactive=False, verbosity=0)

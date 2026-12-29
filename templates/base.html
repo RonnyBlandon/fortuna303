@@ -1,37 +1,39 @@
 {% load static %}
-
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}{% endblock title %}</title>
-    <link rel="stylesheet" type="text/css" href="{% static 'css/normalize.css' %}">
-    <link rel="stylesheet" type="text/css" href="{% static 'css/styles.css' %}">
-    <link rel="stylesheet" type="text/css" href="{% static 'css/banner-cookies.css' %}">
-    <link rel="stylesheet" type="text/css" href="{% block css %} {% endblock css %}">
-    <link rel="stylesheet" type="text/css" href="{% block css2 %} {% endblock css2 %}">
-    <link rel='icon' href="{% static 'img/favicon.ico' %}">
-    <script src="https://js.stripe.com/v3/"></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Fortuna303{% endblock %} · Fortuna303</title>
+    <link rel="icon" href="{% static 'img/favicon.ico' %}">
+    <link rel="stylesheet" href="{% static 'css/normalize.css' %}">
+    <link rel="stylesheet" href="{% static 'css/styles.css' %}">
+    <link rel="stylesheet" href="{% static 'css/banner-cookies.css' %}">
+    {% block styles %}{% endblock %}
+    <script src="{% static 'js/menu.js' %}" defer></script>
 </head>
-<body>
-    
-    {% block content %}
-    
-    {% endblock content %}
-
-    <div class="background-cookie" id="background-cookies">
-        <div class="banner-cookie" id="banner-cookies">
-            <img class="cookie" src="/static/img/img-cookie.svg" alt="cookie">
-            <img class="arrow-hide" src="/static/img/arrow_hide.svg" alt="arrow-hide">
-            <h3 class="Banner-title">Cookies</h3>
-            <p class="banner-message">Utilizamos cookies propias y de terceros para mejorar nuestros servicios.</p>
-            <button class="button-accept" id="btn-accept-cookies">De acuerdo</button>
-            <a class="privacy-policies" href="{% url 'home_app:privacy_policy' %}">Politica de Privacidad.</a>
+<body class="{% block body_class %}{% endblock %}">
+    <a class="skip-link" href="#contenido">Saltar al contenido</a>
+    {% include 'includes/header.html' %}
+    <main id="contenido" tabindex="-1">
+        {% if messages %}
+        <ul class="messages" aria-label="Avisos">
+            {% for message in messages %}
+            <li class="notice {{ message.tags }}" role="{% if message.level >= 30 %}alert{% else %}status{% endif %}">{{ message }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        {% block content %}{% endblock %}
+    </main>
+    {% include 'includes/footer.html' %}
+    <aside class="banner-cookie" id="banner-cookies" aria-label="Aviso de cookies" hidden>
+        <h2>Cookies</h2>
+        <p>Utilizamos cookies propias y de terceros para mejorar nuestros servicios.</p>
+        <div class="actions">
+            <button class="button" id="btn-accept-cookies" type="button">De acuerdo</button>
+            <a href="{% url 'home_app:privacy_policy' %}">Política de privacidad</a>
         </div>
-    </div>
-
-    <script src="{% static 'js/banner-cookies.js' %}"></script>
+    </aside>
+    <script src="{% static 'js/banner-cookies.js' %}" defer></script>
 </body>
 </html>

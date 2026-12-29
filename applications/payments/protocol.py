@@ -16,6 +16,18 @@ class ProviderUnavailable(Exception):
     """Fallo recuperable o estado remoto todavía desconocido."""
 
 
+class ProviderResponseError(ProviderUnavailable):
+    """El proveedor respondió con un error clasificado para el comprador."""
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+        super().__init__(outcome)
+
+
+class CheckoutNotCreated(ProviderResponseError):
+    """La solicitud de apertura fue rechazada antes de crear una orden."""
+
+
 def parse_reference(reference):
     if isinstance(reference, str) and re.fullmatch(r"fp3_[0-9a-f]{32}", reference):
         return UUID(hex=reference[4:])

@@ -8,7 +8,6 @@ pandas==3.1.0
 psycopg[binary]==3.3.7
 python-dateutil==4.0.0
 requests==2.34.2
-stripe==16.1.0
 
 # Soporte de ImageField.
 Pillow==13.0.0
@@ -25,4 +24,4 @@ python-engineio==3.14.2
 python-socketio==4.6.1
 websockets==17.4
 
-# MetaTrader5 se resolverá en la fase final.
+# Historial MT5 mediante MetaApi; no requiere el paquete nativo MetaTrader5 ni terminal local.

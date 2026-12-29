@@ -6,9 +6,11 @@ from .models import AccountMt5
 class CreateAccountMt5Form(forms.ModelForm):
     login = forms.RegexField(
         r"\A[0-9]{1,20}\Z",
+        label="Usuario MT5",
         widget=forms.NumberInput(attrs={'class': 'form-register__input', 'placeholder': 'Usuario'}),
     )
     password = forms.CharField(
+        label="Contraseña MT5",
         max_length=128, strip=False,
         widget=forms.PasswordInput(attrs={'class': 'form-register__input', 'placeholder': 'Contraseña'}),
     )

@@ -1,0 +1,15 @@
+[Unit]
+Description=Fortuna303 weekly billing after confirmed market close
+
+[Timer]
+# Example times for a configured 16:00 Honduras cutoff. Verify broker close before enabling.
+OnCalendar=Fri *-*-* 16:45:00 America/Tegucigalpa
+OnCalendar=Fri *-*-* 17:15:00 America/Tegucigalpa
+OnCalendar=Fri *-*-* 17:45:00 America/Tegucigalpa
+OnCalendar=Sat *-*-* 09:00:00 America/Tegucigalpa
+AccuracySec=1min
+Persistent=false
+Unit=fortuna303-job@run_friday.service
+
+[Install]
+WantedBy=timers.target

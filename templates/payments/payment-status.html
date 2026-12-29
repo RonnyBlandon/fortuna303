@@ -1,0 +1,67 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Estado del pago{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/details-payment.css' %}">{% endblock %}
+{% block content %}
+<section class="card checkout-state">
+    <p class="eyebrow">{{ attempt.get_provider_display }}{% if attempt.provider == 'stripe' %} · historial{% endif %}</p>
+    <h1>Estado del pago</h1>
+    <p class="notice {% if financial_review or attempt.status == 'open' %}warning{% elif attempt.status == 'paid' %}success{% endif %}"
+       role="status" aria-atomic="true" id="payment-outcome">{{ status_message }}</p>
+    {% if auto_process %}
+        <progress id="payment-progress" aria-label="Procesando el pago" hidden></progress>
+        <form method="post" action="{% block reconciliation_url %}{{ reconciliation_action }}{% endblock %}" id="payment-reconciliation" hidden
+              data-wait-ms="{{ return_wait_ms }}" data-pending-message="{{ pending_message }}"
+              data-processing-message="{{ processing_message }}">
+            {% csrf_token %}
+            {% block reconciliation_fields %}{% endblock %}
+        </form>
+        <noscript><p class="notice warning">Activa JavaScript para consultar automáticamente el estado del pago.</p></noscript>
+    {% endif %}
+    <p>{{ attempt.description }}</p>
+    <dl class="checkout-summary">
+        <div><dt>Total</dt><dd>{{ attempt.amount|floatformat:2 }} USD</dd></div>
+        <div><dt>Referencia del intento</dt><dd>{{ attempt.reference }}</dd></div>
+        <div><dt>Entorno del intento</dt><dd>{{ attempt.get_environment_display }}</dd></div>
+        {% if invoice %}
+        <div><dt>Factura pagada</dt><dd>#{{ invoice.pk }}</dd></div>
+        <div><dt>Método de pago</dt><dd>{{ invoice.get_payment_method_display }}</dd></div>
+        <div><dt>Período facturado</dt><dd>{{ invoice.created_date|date:"d/m/Y" }} – {{ invoice.expiration|date:"d/m/Y" }}</dd></div>
+        <div><dt>Transacción</dt><dd>{{ invoice.transaction_id }}</dd></div>
+        {% endif %}
+    </dl>
+    {% if can_check %}
+    <p class="actions"><a class="link-button" href="{% url 'payments_app:payment_status' attempt.pk %}">Consultar estado del pago</a></p>
+    {% endif %}
+    {% if can_resume %}
+    <form class="actions" method="post" action="{% url 'payments_app:payment_resume' attempt.pk %}">
+        {% csrf_token %}
+        <button class="link-button" type="submit">Continuar con {{ attempt.get_provider_display }}</button>
+    </form>
+    {% endif %}
+    {% if can_finalize %}
+    <form class="actions" method="post" action="{% url 'payments_app:paypal_finalize' attempt.pk %}">
+        {% csrf_token %}
+        <button class="link-button" type="submit">Finalizar pago en PayPal</button>
+    </form>
+    {% endif %}
+    {% if can_cancel %}
+    <form class="actions" method="post" action="{% url 'payments_app:payment_cancel' attempt.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="manual" value="1">
+        <button class="link-button" type="submit">Solicitar cancelación</button>
+    </form>
+    {% endif %}
+    {% if can_purchase_again %}
+    <p class="actions">
+        {% if attempt.target_payment_id %}
+        <a href="{% url 'payments_app:payment_renewal' attempt.service attempt.target_payment_id %}">Volver a comprar</a>
+        {% else %}
+        <a href="{% url 'payments_app:payment_form' attempt.service %}{% if attempt.plan %}?plan={{ attempt.plan|urlencode }}{% endif %}">Volver a comprar</a>
+        {% endif %}
+    </p>
+    {% endif %}
+    <p class="actions"><a href="{% url 'payments_app:payments' %}">Volver a mis pagos</a></p>
+</section>
+{% if auto_process %}<script src="{% static 'js/payment-return.js' %}" defer></script>{% endif %}
+{% endblock %}

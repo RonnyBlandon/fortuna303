@@ -50,10 +50,3 @@ class UserManager(BaseUserManager, models.Manager):
         user = self.filter(id=id_user)
         user.update(due_payments=due_payments)
         return user
-
-
-    def get_id_customer_stripe(self, id_user: int):
-        user = self.get(id=id_user)
-        id_customer = user.id_customer_stripe
-        if id_customer:
-            return id_customer

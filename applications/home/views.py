@@ -1,8 +1,11 @@
 from django.views.generic import TemplateView, FormView
+from django.conf import settings
 from django.urls import reverse_lazy, reverse
 from django.core.mail import send_mail
 from django.http import HttpResponseRedirect
 from django.contrib import messages
+
+from applications.users.function import notification_admin_by_mail, send_notice
 # Importamos los formularios
 from .forms import ContactForm
 # Create your views here.
@@ -24,8 +27,14 @@ class ContactView(FormView):
         email = form.cleaned_data['email']
         affair = form.cleaned_data['affair']
         mensaje = 'PAGINA DE CONTACTO' + '\n\n' + 'Mi nombre es: ' + name + ' ' + last_name + '\n' + 'Mi correo es: ' + email + '\n\n' +form.cleaned_data['message']
-        email_remitente = 'fortuna303.com@gmail.com'
-        send_mail(affair, mensaje, email_remitente, [email_remitente,])
+        if settings.MANUAL_SANDBOX:
+            sent = send_notice(notification_admin_by_mail, affair, mensaje)
+            if not sent:
+                form.add_error(None, 'No se pudo enviar el mensaje. Vuelve a intentarlo.')
+                return self.form_invalid(form)
+        else:
+            email_remitente = 'fortuna303.com@gmail.com'
+            send_mail(affair, mensaje, email_remitente, [email_remitente,])
 
         messages.add_message(request=self.request, level=messages.SUCCESS, message='Su mensaje fue enviado con exito. Muy pronto recibira una respuesta en su correo.')
 

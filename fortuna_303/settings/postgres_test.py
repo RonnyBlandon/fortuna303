@@ -8,8 +8,6 @@ SECRET_KEY = get_random_secret_key()
 ALLOWED_HOSTS = ["testserver"]
 FORTUNA_SECRETS = {
     "EMAIL": "fortuna@example.invalid",
-    "STRIPE_PRIVATE_KEY": "",
-    "STRIPE_ENDPOINT_SECRET": "",
     "PAYPAL_CLIENT_ID": "",
     "PAYPAL_CLIENT_SECRET": "",
     "METAAPI_TOKEN": "",
@@ -20,3 +18,5 @@ DATABASES = {"default": {"ENGINE": "django.db.backends.postgresql", "NAME": ""}}
 TEST_RUNNER = "fortuna_303.postgres_runner.FortunaPostgresRunner"
 
 PAYMENTS_LIVE_MODE = False
+PAYMENT_ENVIRONMENT = "simulated"
+TRADING_BACKEND = "test"

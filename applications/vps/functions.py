@@ -1,55 +1,45 @@
 """Funciones extras de python para la aplicacion payments."""
-from datetime import datetime, timedelta
+from base64 import urlsafe_b64encode
+from datetime import timedelta
 import re
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.views.decorators.debug import sensitive_variables
+from django.utils.crypto import salted_hmac
 import pandas as pd
 # functions own
 from fortuna_303.settings.secrets import get_secret
+from fortuna_303.business_time import business_now
+
+from .service_environment import trading_backend
 
 """ Funciones con la api de Metatrader 5 """
 
-def connect_terminal():
-    import MetaTrader5 as mt5
-
-    # establecemos la conexión con el terminal MetaTrader 5
-    if not mt5.initialize(path=get_secret("PATH_METATRADER_5")):
-        print("initialize() failed, error code =", mt5.last_error())
-        quit()
-
-
 def trading_history():
-    try:
-        import MetaTrader5 as mt5
-    except ModuleNotFoundError as error:
-        if error.name != "MetaTrader5":
-            raise
+    mode = trading_backend()
+    now = business_now()
+    from_date = now - timedelta(weeks=4)
+    to_date = now + timedelta(days=1)
+    if mode == "simulated":
+        from .simulated_trading import terminal_deals
+        try:
+            history_orders = terminal_deals(from_date, to_date)
+        except ConnectionError:
+            return None
+    elif mode == "live":
+        from .mother_history import mother_history
+        return mother_history(from_date, now)
+    else:
         return None
+    return format_terminal_history(history_orders)
 
-    account = int(get_secret("ACCOUNT_MOTHER"))
-    password = get_secret("ACCOUNT_MOTHER_PASSWORD")
-    server = get_secret("ACCOUNT_MOTHER_SERVER")
 
-    history_orders = None
-
-    connect_terminal()
-    authorized = mt5.login(account, password, server)
-
-    if authorized:
-
-        # obtenemos el número de órdenes en la historia en un periodo de 4 semanas
-        time = datetime.now()
-        from_date = time - timedelta(weeks=4)
-        to_date = time + timedelta(days=1)
-        history_orders = mt5.history_deals_get(from_date, to_date)
-
-    if history_orders == None:
-        return f"Hubo un error en la conexion con la cuenta {account}. El codigo de error es {mt5.last_error()} "
-
-    elif len(history_orders) > 0:
-
-        mt5.shutdown()
+def format_terminal_history(history_orders):
+    if history_orders is None:
+        return None
+    if not history_orders:
+        return []
+    else:
         # Metemos en dataframe los datos extraidos de la terminal y solo tomamos los datos necesarios
         df = pd.DataFrame(list(history_orders),
                           columns=history_orders[0]._asdict().keys())
@@ -98,15 +88,18 @@ def trading_history():
 
 """ Funciones generales de vps """
 
+def credential_cipher():
+    if trading_backend() == "simulated":
+        digest = salted_hmac("fortuna303.local.mt5", "simulated", algorithm="sha256").digest()
+        return Fernet(urlsafe_b64encode(digest))
+    return Fernet(get_secret("KEY_TO_ENCRYPT_AND_DECRYPT"))
+
+
 # Funcion para encriptar los password de las cuentas mt5
 @sensitive_variables("password", "key")
 def encrypt_password(password):
 
-    key = get_secret("KEY_TO_ENCRYPT_AND_DECRYPT")
-    object_cifrado = Fernet(key)
-    password_encrypt = object_cifrado.encrypt(str.encode(password))
-
-    return password_encrypt
+    return credential_cipher().encrypt(password.encode())
 
 
 # Funcion para desencriptar los password de las cuentas mt5
@@ -125,16 +118,15 @@ def decrypt_password(password: str | bytes):
     if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", token):
         raise InvalidToken
 
-    key = get_secret("KEY_TO_ENCRYPT_AND_DECRYPT")
     try:
-        return Fernet(key).decrypt(token.encode("ascii")).decode("utf-8")
+        return credential_cipher().decrypt(token.encode("ascii")).decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         raise InvalidToken from None
 
 
 #  Verificando la fecha y hora que deben estar habilitados los botones de agregar y borrar cuenta mt5
 def active_buttons_time():
-    today = datetime.now()
+    today = business_now()
     match today.weekday():
         case 4:
             if today.hour >= 15:

@@ -1,20 +1,21 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %} politica de privacidad {% endblock title %}
+{% block title %}Política de privacidad{% endblock title %}
 
-{% block css %} {% static 'css/terms.css' %} {% endblock css %}
+{% block styles %}
+<link rel="stylesheet" href="{% static 'css/terms.css' %}">
+{% endblock %}
 
 {% block content %}
-{% include 'includes/header.html' %}
 
 <!--Titulo de la pagina-->
 
-<h1 class="title">Politicas de Privacidad</h1>
+<h1 class="title">Política de privacidad</h1>
 
 <!--Informacion de los Terminos y Condiciones de Uso*/-->
 
-<div class="terms">
+<div class="terms card">
     <h3>INFORMACIÓN RELEVANTE</h3>
     <p>La presente Política de Privacidad establece los términos en que “Fortuna 303” usa y protege la información que
         es proporcionada por sus usuarios al momento de utilizar su sitio web. Esta sitio web está comprometida con la
@@ -90,5 +91,4 @@
 </div>
 
 
-{% include 'includes/footer.html' %}
 {% endblock content %}

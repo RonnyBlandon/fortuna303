@@ -3,6 +3,7 @@ import logging
 
 from applications.users.function import create_mail, notification_admin_by_mail
 
+from .environment import buyer_allowed, can_use_transaction, payment_environment
 from .models import ForexPlanPayment, StockPlanPayment, TraderPayment
 from .protocol import TraderPaymentOwnershipConflict
 
@@ -20,6 +21,9 @@ def invoice_mail(payment):
     context = {
         "id_payment": payment.pk, "name": user.get_full_name(), "status": payment.status,
         "created_date": payment.created_date, "expiration": payment.expiration, "price": payment.total,
+        "transaction_id": payment.transaction_id,
+        "payment_method": payment.get_payment_method_display(),
+        "transaction_environment": payment.get_transaction_environment_display(),
     }
     if isinstance(payment, TraderPayment):
         service = "GESTION DE CUENTAS MT5"
@@ -37,10 +41,13 @@ def invoice_mail(payment):
 
 
 def notify_payment(payment):
+    if not can_use_transaction(payment) or not buyer_allowed(payment.id_user, payment_environment()):
+        return
     service = payment._meta.verbose_name
     try:
         service, mail = invoice_mail(payment)
-        mail.send(fail_silently=False)
+        if not mail.send():
+            logger.warning("No se entregó la factura de un pago confirmado.")
     except TraderPaymentOwnershipConflict:
         logger.error("Avisos omitidos por titularidad inconsistente. Pago local %s.", payment.pk)
         return

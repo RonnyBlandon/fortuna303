@@ -16,12 +16,14 @@ def run_job(module, function):
 
     try:
         database = settings.DATABASES["default"]
-        if (settings.SETTINGS_MODULE in {"fortuna_303.settings.development", "fortuna_303.settings.postgres_test"}
-                or database["ENGINE"] != "django.db.backends.postgresql"
-                or database["NAME"] in {"", "fortuna_local", "fortuna303_migracion", "postgres", "test_fortuna303"}):
+        if (settings.SETTINGS_MODULE != "fortuna_303.settings.prod" or settings.PAYMENT_ENVIRONMENT != "live"
+                or settings.MANUAL_SANDBOX
+                or database["ENGINE"] != "django.db.backends.postgresql"):
             print("El perfil no corresponde a una base operativa autorizada.", file=sys.stderr)
             return 2
         django.setup()
+        from django.db import connection
+        connection.ensure_connection()
         logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
         job = getattr(importlib.import_module(f"scripts_de_fortuna303.{module}"), function)
         failures = job()

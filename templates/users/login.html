@@ -1,63 +1,21 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %} Login {% endblock title %}
-
-{% block css %} {% static 'css/register.css' %} {% endblock css %}
-
+{% block title %}Iniciar sesión{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/register.css' %}">{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
-
- <!--Titulo de la pagina-->
-
- <h1 class="title">Inicio de Sesión</h1>
-
- <!-- Mensajes de exito o de error -->
-
-{% if messages %}
-<ul class="messages">
-    {% for message in messages %}
-    <li{% if message.tags %} class="{{ message.tags }}" {% endif %}>{{ message }}</li>
-    {% endfor %}
-</ul>
-{% endif %}
-
-<!--Formulario de registro-->
-
-<div class="container-form">
-    <form class="form-register" method="post"> {% csrf_token %}
-
-        <hr>
-        {{ form.non_field_errors }}
-        <div class="form__container">
-            <h2>Iniciar Sesión</h2>
-            <p>Llene los datos para iniciar sesión.</p>
-        </div>
-
-        {{ form.email.errors }}
-        <label class="form-register__label"><img src="{% static 'img/icono-user.svg' %}" alt="icono-user">
-        {{form.email}}</label>
-
-        {{ form.password.errors }}
-        <label class="form-register__label"><img src="{% static 'img/icono-contraseña.svg' %}" alt="icono-contraseña">
-        {{form.password}}</label>
-
-        {{ form.captcha.errors }}
-        {{form.captcha}}
-
-        <input class="form-register__input-submit" type="submit">
-
-        <div class="form__container-2">
-            <p>No tienes una cuenta? <a href="{% url 'users_app:user_register' %}">Registrate</a></p>
-        </div>
-
-        <div class="form__container-2">
-            <p><a href="{% url 'users_app:user_email_password' %}">¿Olvidaste tu Contraseña?</a></p>
-        </div>
-
-        <hr>
+<div class="auth-layout">
+    {% include 'includes/auth-intro.html' %}
+    <div class="container-form">
+    <form class="form-register card" method="post">
+        {% csrf_token %}
+        {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+        <p class="eyebrow">Mi cuenta</p>
+        <h1>Iniciar sesión</h1>
+        <p class="muted">Accede a tu panel de Fortuna303.</p>
+        {% include 'includes/form-fields.html' %}
+        <button class="button" type="submit">Entrar</button>
+        <p><a href="{% url 'users_app:user_email_password' %}">Olvidé mi contraseña</a> · <a href="{% url 'users_app:user_register' %}">Crear cuenta</a></p>
     </form>
-</div class="container-form">
-
-{% include 'includes/footer.html' %}
-{% endblock content %}
+</div>
+</div>
+{% endblock %}

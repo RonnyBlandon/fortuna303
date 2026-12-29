@@ -1,0 +1,13 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Intento {{ attempt.reference }} · {{ attempt.get_provider_display }}</p>
+<form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="reconcile_with_provider">
+    <input type="hidden" name="{{ checkbox_name }}" value="{{ attempt.pk }}">
+    <input type="hidden" name="reconcile" value="1">
+    {{ form.as_p }}
+    <input type="submit" value="Conciliar con el proveedor">
+</form>
+<p><a href="{% url 'admin:payments_paymentattempt_changelist' %}">Volver a intentos de pago</a></p>
+{% endblock %}

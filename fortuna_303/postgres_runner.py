@@ -2,6 +2,7 @@
 import os
 import socket
 from contextlib import contextmanager
+from contextvars import ContextVar
 from unittest.mock import patch
 
 import psycopg
@@ -21,6 +22,34 @@ LOCK_ID = 174930303
 
 def deny_network(*args, **kwargs):
     raise AssertionError("La red de Python está bloqueada durante las pruebas de Fortuna303.")
+
+
+@contextmanager
+def isolated_network():
+    original_pair = socket.socketpair
+    original_connect = socket.socket.connect
+    creating_pair = ContextVar("creating_local_socketpair", default=False)
+
+    def local_pair(*args, **kwargs):
+        # Windows implementa socketpair con un listener efímero de loopback.
+        token = creating_pair.set(True)
+        try:
+            return original_pair(*args, **kwargs)
+        finally:
+            creating_pair.reset(token)
+
+    def connect_in_pair(client, address):
+        if creating_pair.get() and address[0] in {"127.0.0.1", "::1"}:
+            return original_connect(client, address)
+        return deny_network()
+
+    with (
+        patch.object(socket, "socketpair", local_pair),
+        patch.object(socket, "getaddrinfo", deny_network),
+        patch.object(socket.socket, "connect", connect_in_pair),
+        patch.object(socket.socket, "connect_ex", deny_network),
+    ):
+        yield
 
 
 @contextmanager
@@ -106,14 +135,14 @@ class FortunaPostgresRunner(DiscoverRunner):
         ):
             raise RuntimeError("El ejecutor requiere exclusivamente settings.postgres_test.")
         self.config = local_postgres(settings.BASE_DIR / "secret.json")
+        self.config["HOST"] = "127.0.0.1"
+        self.config["OPTIONS"]["hostaddr"] = "127.0.0.1"
         connection = connections["default"]
         original = connection.settings_dict.copy()
         with (
             patch.dict(os.environ),
-            patch("applications.vps.functions.connect_terminal", side_effect=deny_network),
-            patch.object(socket, "getaddrinfo", deny_network),
-            patch.object(socket.socket, "connect", deny_network),
-            patch.object(socket.socket, "connect_ex", deny_network),
+            patch("applications.vps.mother_history.metaapi_client", side_effect=deny_network),
+            isolated_network(),
         ):
             for name in tuple(os.environ):
                 if name.startswith("PG"):

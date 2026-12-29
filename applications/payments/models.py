@@ -3,6 +3,7 @@ import uuid
 from django.db import models
 from applications.users.models import User
 from applications.vps.models import AccountManagement
+from .environment import PaymentEnvironment, buyer_allowed, payment_environment
 from .managers import VpsPaymentManager, TraderPaymentManager, ForexPlanPaymentManager, StockPlanPaymentManager
 
 payment_status = (('Pagar', 'No Pagado'), ('Pagado', 'Pagado'), ('Cancelado', 'Cancelado'), ('Reembolsado', 'Reembolsado'))
@@ -17,6 +18,7 @@ class VpsPayment(models.Model):
     id_user = models.ForeignKey(User, on_delete=models.CASCADE)
     payment_method = models.CharField('Metodo de Pago', max_length=20, blank=True, choices=payment_methods)
     transaction_id = models.CharField('ID Transacción', max_length=255, blank=True)
+    transaction_environment = models.CharField(max_length=9, choices=PaymentEnvironment, default=PaymentEnvironment.UNKNOWN, editable=False)
     
     objects = VpsPaymentManager()
 
@@ -33,6 +35,7 @@ class TraderPayment(models.Model):
     id_user = models.ForeignKey(User, on_delete=models.CASCADE)
     payment_method = models.CharField('Metodo de Pago', max_length=20, blank=True, choices=payment_methods)
     transaction_id = models.CharField('ID Transacción', max_length=255, blank=True)
+    transaction_environment = models.CharField(max_length=9, choices=PaymentEnvironment, default=PaymentEnvironment.UNKNOWN, editable=False)
 
     objects = TraderPaymentManager()
 
@@ -48,6 +51,7 @@ class ForexPlanPayment(models.Model):
     id_user = models.ForeignKey(User, on_delete=models.CASCADE)
     payment_method = models.CharField('Metodo de Pago', max_length=20, blank=True, choices=payment_methods)
     transaction_id = models.CharField('ID Transacción', max_length=255, blank=True)
+    transaction_environment = models.CharField(max_length=9, choices=PaymentEnvironment, default=PaymentEnvironment.UNKNOWN, editable=False)
     plan_type = models.CharField('Tipo de Plan', max_length=20, choices=forex_plan_types)
     
     objects = ForexPlanPaymentManager()
@@ -64,11 +68,17 @@ class StockPlanPayment(models.Model):
     id_user = models.ForeignKey(User, on_delete=models.CASCADE)
     payment_method = models.CharField('Metodo de Pago', max_length=20, blank=True, choices=payment_methods)
     transaction_id = models.CharField('ID Transacción', max_length=255, blank=True)
+    transaction_environment = models.CharField(max_length=9, choices=PaymentEnvironment, default=PaymentEnvironment.UNKNOWN, editable=False)
     
     objects = StockPlanPaymentManager()
 
     def __str__(self):
         return str(self.id) + ' - ' + str(self.created_date) + ' - ' + str(self.expiration) + ' - ' + self.status
+
+
+STRIPE_CONFIRMED_CLOSURES = {
+    "cancelled", "rejected", "insufficient_funds", "card_declined", "expired_card", "invalid_method", "not_created",
+}
 
 
 class PaymentAttempt(models.Model):
@@ -81,9 +91,24 @@ class PaymentAttempt(models.Model):
         PAID = "paid", "Pagado"
         CLOSED = "closed", "Cerrado"
 
+    class BuyerDisposition(models.TextChoices):
+        CANCELLED = "cancelled", "Cancelación solicitada"
+        FUNDING_DECLINED = "funding_declined", "Financiación rechazada"
+        RESUMED = "resumed", "Continuación solicitada"
+        REAPPROVAL = "reapproval", "Enlace de nueva aprobación entregado"
+        FINALIZING = "finalizing", "Finalización solicitada"
+        LEGACY_REVIEW = "legacy_review", "Cierre histórico por comprobar"
+
+    class CaptureTracking(models.TextChoices):
+        UNKNOWN = "unknown", "Historial de captura sin verificar"
+        READY = "ready", "Sin solicitud de captura"
+        REQUESTED = "requested", "Captura solicitada"
+        PENDING = "pending", "Captura pendiente en PayPal"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.PROTECT)
     provider = models.CharField(max_length=6, choices=Provider)
+    environment = models.CharField(max_length=9, choices=PaymentEnvironment, default=PaymentEnvironment.UNKNOWN, editable=False)
     status = models.CharField(max_length=6, choices=Status, default=Status.OPEN)
     service = models.CharField(max_length=20)
     plan = models.CharField(max_length=20, blank=True)
@@ -95,8 +120,41 @@ class PaymentAttempt(models.Model):
     provider_order = models.CharField(max_length=255, null=True, blank=True)
     provider_customer = models.CharField(max_length=255, blank=True)
     transaction_id = models.CharField(max_length=255, null=True, blank=True)
+    conflicting_transaction_id = models.CharField(max_length=255, blank=True, default="")
     fulfilled_payment_id = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    return_started_at = models.DateTimeField(null=True, blank=True)
+    return_cycles = models.PositiveSmallIntegerField(default=0)
+    return_outcome = models.CharField(max_length=24, blank=True, default="")
+    buyer_disposition = models.CharField(max_length=16, choices=BuyerDisposition, blank=True, default="")
+    cancellation_checked_at = models.DateTimeField(null=True, blank=True)
+    recovery_checked_at = models.DateTimeField(null=True, blank=True)
+    capture_tracking = models.CharField(max_length=9, choices=CaptureTracking, default=CaptureTracking.READY)
+    capture_requested_at = models.DateTimeField(null=True, blank=True)
+    simulated_order_status = models.CharField(max_length=10, blank=True, editable=False)
+
+    @property
+    def retired_provider_review(self):
+        return self.provider == self.Provider.STRIPE and (
+            self.status == self.Status.OPEN
+            or (self.status == self.Status.CLOSED and self.return_outcome not in STRIPE_CONFIRMED_CLOSURES)
+        )
+
+    @property
+    def environment_matches(self):
+        return self.environment != PaymentEnvironment.UNKNOWN and self.environment == payment_environment()
+
+    @property
+    def operational_environment(self):
+        return self.environment_matches and buyer_allowed(self.user, self.environment)
+
+    @property
+    def financial_review(self):
+        return (
+            self.retired_provider_review or self.return_outcome == "financial_conflict"
+            or self.buyer_disposition == self.BuyerDisposition.LEGACY_REVIEW
+            or (self.status == self.Status.OPEN and not self.environment_matches)
+        )
 
     @property
     def reference(self):

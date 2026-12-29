@@ -1,6 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from .managers import UserManager
+from fortuna_303.business_time import business_date
 
 class Level(models.Model):
     account_level = models.CharField('Nivel', max_length=20)
@@ -23,6 +24,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     id_customer_stripe = models.CharField('ID customer stripe', max_length=255, blank=True, null=True)
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=False)
+    sandbox_buyer = models.BooleanField(default=False, editable=False)
 
     class Meta:
         unique_together = ('email',)
@@ -41,20 +43,22 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     @property
     def has_active_forex(self):
+        from applications.payments.environment import buyer_allowed, payment_environment, service_transactions
         from applications.payments.models import ForexPlanPayment
-        from datetime import date
-        last_payment = ForexPlanPayment.objects.filter(
+        if not buyer_allowed(self, payment_environment()):
+            return False
+        last_payment = service_transactions(ForexPlanPayment.objects.filter(
             id_user=self.id,
             status='Pagado'
-        ).order_by('-expiration').first()
+        )).order_by('-expiration').first()
         if last_payment:
-            return last_payment.expiration >= date.today()
+            return last_payment.expiration >= business_date()
         return False
 
     @property
     def forex_plan_info(self):
+        from applications.payments.environment import can_use_transaction
         from applications.payments.models import ForexPlanPayment
-        from datetime import date
         payments = ForexPlanPayment.objects.filter(
             id_user=self.id
         ).order_by('-created_date')
@@ -71,7 +75,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                     'plan_name': payment.get_plan_type_display(),
                     'expiration': payment.expiration,
                     'status': payment.status,
-                    'is_active': payment.status == 'Pagado' and payment.expiration >= date.today(),
+                    'is_active': payment.status == 'Pagado' and can_use_transaction(payment) and payment.expiration >= business_date(),
                     'needs_renewal': payment.status == 'Pagar'
                 })
         
@@ -102,8 +106,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     @property
     def stock_plan_info(self):
+        from applications.payments.environment import can_use_transaction
         from applications.payments.models import StockPlanPayment
-        from datetime import date
         last_payment = StockPlanPayment.objects.filter(
             id_user=self.id
         ).order_by('-created_date').first()
@@ -112,7 +116,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 'id': last_payment.id,
                 'expiration': last_payment.expiration,
                 'status': last_payment.status,
-                'is_active': last_payment.status == 'Pagado' and last_payment.expiration >= date.today(),
+                'is_active': last_payment.status == 'Pagado' and can_use_transaction(last_payment) and last_payment.expiration >= business_date(),
                 'needs_renewal': last_payment.status == 'Pagar'
             }
         return None

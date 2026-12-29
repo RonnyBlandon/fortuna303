@@ -1,22 +1,15 @@
 {% extends 'base.html' %}
 {% load static %}
-
-{% block title %} Panel Usuario {% endblock title %}
-
-{% block css2 %} {% static 'css/confirmation.css' %} {% endblock css2 %}
-
+{% block title %}Confirmar desvinculación MT5{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/confirmation.css' %}">{% endblock %}
 {% block content %}
-{% include 'includes/header.html' %}
-
-<div class="box-content">
-    <h2>¿Esta seguro que quiere eliminar esta cuenta mt5?</h2>
-    <form method="post"> {% csrf_token %}
-        <div class="box-buttons">
-            <button type="submit" class="button-delete">Sí, elimínalo</button>
-            <a class="button-back" href="{% url 'vps_app:panel_user' %}">No, quiero volver</a>
-        </div>
+<section class="card confirmation">
+    <h1>Desvincular cuenta MT5</h1>
+    <p>Confirma que deseas retirar esta cuenta de MetaTrader 5 de Fortuna303.</p>
+    <form method="post" class="actions">
+        {% csrf_token %}
+        <button type="submit" class="button-delete">Desvincular cuenta</button>
+        <a href="{% url 'vps_app:panel_user' %}">Volver al panel</a>
     </form>
-</div>
-
-{% include 'includes/footer.html' %}
-{% endblock content %}
+</section>
+{% endblock %}
