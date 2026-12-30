@@ -31,7 +31,7 @@ if (
         "ni el prefijo django-insecure-."
     )
 
-PAYMENT_RETURN_ORIGIN = manual_origin(environ.get("FORTUNA_MANUAL_ORIGIN", "http://127.0.0.1:8017"))
+PAYMENT_RETURN_ORIGIN = manual_origin(environ.get("FORTUNA_MANUAL_ORIGIN", "http://127.0.0.1:8000"))
 MANUAL_SANDBOX = True
 PAYMENTS_LIVE_MODE = False
 _paypal_mode = environ.get("FORTUNA_PAYPAL_MODE", "sandbox")

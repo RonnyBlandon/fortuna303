@@ -36,7 +36,7 @@ class DevelopmentProfileTests(SimpleTestCase):
         ), patch("django.db.backends.signals.connection_created.connect"):
             import runpy
             config = runpy.run_module("fortuna_303.settings.development")
-        self.assertEqual(config["PAYMENT_RETURN_ORIGIN"], "http://127.0.0.1:8017")
+        self.assertEqual(config["PAYMENT_RETURN_ORIGIN"], "http://127.0.0.1:8000")
         self.assertEqual(config["PAYMENT_ENVIRONMENT"], "sandbox")
         self.assertIsNone(config["SANDBOX_BUYER_EMAILS"])
         self.assertEqual(config["DATABASES"]["default"]["NAME"], "fortuna_local")
