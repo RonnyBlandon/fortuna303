@@ -1,6 +1,6 @@
 # Fortuna303
 
-Entorno existente de Fortuna303 con CPython 3.15.2 x64, Django 6.1.3, PostgreSQL 18.6, psycopg 3.3.7 y Granian 2.8.7. Se conserva un único requirements.txt.
+Entorno existente de Fortuna303 con CPython 3.15.2 x64, Django 6.1.4, PostgreSQL 18.6, psycopg 3.3.7 y Granian 2.8.7. Se conserva un único requirements.txt. Django 6.1.4 incorpora las siete correcciones de seguridad publicadas el 2 de diciembre de 2026. [Notas oficiales](https://docs.djangoproject.com/en/6.1/releases/6.1.4/).
 
 ## Ejecutar en local
 
