@@ -1,3 +1,5 @@
+from decimal import Decimal
+from django.urls import reverse
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
@@ -13,7 +15,7 @@ from .checkout import (
     OBLIGATION_REVIEW, financial_review_query,
 )
 from .environment import PaymentEnvironment, buyer_allowed, can_use_transaction, payment_environment
-from .models import PaymentAttempt, VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment, PlanCancellation
+from .models import PaymentAttempt, VpsPayment, TraderPayment, ForexPlanPayment, StockPlanPayment, PlanCancellation, PaymentRefund
 from .notifications import invoice_mail
 from .protocol import TraderPaymentOwnershipConflict
 from .recovery import recover_attempt
@@ -24,6 +26,21 @@ class PaymentRecoveryForm(forms.Form):
         r"\A[A-Za-z0-9_-]+\Z", max_length=255, required=False, label="Identificador remoto original",
         help_text="Opcional. Usa el identificador de la orden original en PayPal.",
     )
+
+
+
+class RefundForm(forms.Form):
+    request_id = forms.UUIDField(widget=forms.HiddenInput)
+    amount = forms.DecimalField(max_digits=9, decimal_places=2, min_value=Decimal("0.01"),
+                                label="Importe a reembolsar (USD)")
+    reason = forms.CharField(max_length=255, label="Motivo", widget=forms.Textarea(attrs={"rows": 3}))
+    confirm = forms.BooleanField(label="Confirmo la devolución de este importe por PayPal.")
+
+    def __init__(self, *args, remaining, **kwargs):
+        from uuid import uuid4
+        super().__init__(*args, **kwargs)
+        self.fields["request_id"].initial = uuid4()
+        self.fields["amount"].initial = remaining
 
 
 class FinancialReviewFilter(admin.SimpleListFilter):
@@ -59,11 +76,31 @@ class PaymentAdmin(admin.ModelAdmin):
     search_fields = ('created_date', 'expiration',)
     readonly_fields = ("transaction_environment",)
 
+
+    change_form_template = "admin/payments/refund_link.html"
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        from .refund_service import can_refund, invoice_for_attempt, INVOICES
+        link = None
+        if request.method == "GET" and can_refund(request.user):
+            obj = self.get_object(request, object_id)
+            if obj and obj.transaction_id and obj.payment_method.lower() == "paypal":
+                services = [service for service, model in INVOICES.items() if model is self.model]
+                attempt = PaymentAttempt.objects.filter(user_id=obj.id_user_id, provider="paypal",
+                    service__in=services, fulfilled_payment_id=obj.pk, transaction_id=obj.transaction_id).first()
+                if attempt:
+                    try:
+                        invoice_for_attempt(attempt)
+                        link = reverse("admin:payments_paymentattempt_refund", args=[attempt.pk])
+                    except ValueError:
+                        pass
+        return super().change_view(request, object_id, form_url, {**(extra_context or {}), "refund_link": link})
+
     def has_change_permission(self, request, obj=None):
-        return (obj is None or obj.status != "Pagado") and super().has_change_permission(request, obj)
+        return (obj is None or (obj.status not in {"Pagado", "Reembolsado"} and not obj.transaction_id)) and super().has_change_permission(request, obj)
 
     def has_delete_permission(self, request, obj=None):
-        return (obj is None or obj.status != "Pagado") and super().has_delete_permission(request, obj)
+        return (obj is None or (obj.status not in {"Pagado", "Reembolsado"} and not obj.transaction_id)) and super().has_delete_permission(request, obj)
 
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)
@@ -159,6 +196,73 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
     readonly_fields = ("reference", *(field.name for field in PaymentAttempt._meta.fields))
     actions = ["reconcile_with_provider"]
 
+
+    change_form_template = "admin/payments/refund_link.html"
+
+    def get_urls(self):
+        from django.urls import path
+        return [path("<path:object_id>/refund/", self.admin_site.admin_view(self.refund_view),
+                     name="payments_paymentattempt_refund")] + super().get_urls()
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        from .refund_service import can_refund, invoice_for_attempt
+        obj = self.get_object(request, object_id)
+        link = None
+        if obj and can_refund(request.user):
+            try:
+                invoice_for_attempt(obj)
+                link = reverse("admin:payments_paymentattempt_refund", args=[obj.pk])
+            except ValueError:
+                pass
+        return super().change_view(request, object_id, form_url, {**(extra_context or {}), "refund_link": link})
+
+    def refund_view(self, request, object_id):
+        from .refund_service import can_refund, invoice_for_attempt, refund_total, reserve_refund, submit_refund, reconcile_refund, OPEN
+        from .paypal import PayPalOrders
+        from .protocol import InvalidPayment
+        if not can_refund(request.user):
+            raise PermissionDenied
+        attempt = self.get_object(request, object_id)
+        if not attempt or not self.has_view_permission(request, attempt):
+            raise PermissionDenied
+        try:
+            invoice = invoice_for_attempt(attempt)
+        except ValueError:
+            raise PermissionDenied
+        refunded = refund_total(attempt)
+        remaining = attempt.amount - refunded
+        pending = attempt.refunds.filter(status__in=OPEN).exists()
+        form = RefundForm(remaining=remaining)
+        if request.method == "POST":
+            if request.POST.get("operation") == "reconcile":
+                try:
+                    with PayPalOrders() as paypal:
+                        refund = reconcile_refund(request.POST.get("refund_id", "").strip(), paypal=paypal,
+                                                  expected_attempt_id=attempt.pk)
+                    self.message_user(request, f"Reembolso: {refund.status}.")
+                except Exception:
+                    self.message_user(request, "No fue posible verificar este reembolso. Comprueba su ID en PayPal.", messages.ERROR)
+                return redirect(reverse("admin:payments_paymentattempt_refund", args=[attempt.pk]))
+            form = RefundForm(request.POST, remaining=remaining)
+            if form.is_valid():
+                try:
+                    refund, created = reserve_refund(attempt.pk, request_id=form.cleaned_data["request_id"],
+                        actor=request.user, amount=form.cleaned_data["amount"], reason=form.cleaned_data["reason"])
+                    if created:
+                        refund = submit_refund(refund)
+                    self.log_change(request, attempt, f"Reembolso {refund.amount} USD: {refund.status}.")
+                    self.message_user(request, f"Reembolso de {refund.amount} USD: {refund.status}.",
+                                      messages.SUCCESS if refund.status == "completed" else messages.WARNING)
+                    return redirect(reverse("admin:payments_paymentattempt_refund", args=[attempt.pk]))
+                except InvalidPayment as exc:
+                    form.add_error(None, str(exc))
+        return TemplateResponse(request, "admin/payments/refund.html", {
+            **self.admin_site.each_context(request), "opts": self.model._meta, "original": attempt,
+            "title": f"Reembolsos PayPal — comprobante #{invoice.pk}", "attempt": attempt, "invoice": invoice,
+            "refunds": attempt.refunds.all(), "refunded": refunded, "remaining": remaining, "pending": pending,
+            "form": form,
+        })
+
     @admin.display(description="Proveedor", ordering="provider")
     def provider_label(self, attempt):
         label = attempt.get_provider_display()
@@ -247,6 +351,22 @@ class PlanCancellationAdmin(admin.ModelAdmin):
     list_display = ("user", "plan", "ends_on", "requested_at", "paid_payment_id")
     list_filter = ("plan", "ends_on")
     readonly_fields = ("user", "plan", "ends_on", "requested_at", "paid_payment_id")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+@admin.register(PaymentRefund)
+class PaymentRefundAdmin(admin.ModelAdmin):
+    list_display = ("attempt", "amount", "status", "provider_refund_id", "customer_mail", "admin_mail", "created_at")
+    list_filter = ("status", "customer_mail", "admin_mail")
+    search_fields = ("=id", "=provider_refund_id", "=attempt__transaction_id", "attempt__user__email")
+    readonly_fields = tuple(field.name for field in PaymentRefund._meta.fields)
 
     def has_add_permission(self, request):
         return False

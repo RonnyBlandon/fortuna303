@@ -6,6 +6,7 @@
 <section class="card checkout-state">
     <p class="eyebrow">{{ attempt.get_provider_display }}{% if attempt.provider == 'stripe' %} · historial{% endif %}</p>
     <h1>Estado del pago</h1>
+    {% if refunded_amount %}<p class="notice">Reembolso confirmado: {{ refunded_amount|floatformat:2 }} USD de {{ attempt.amount|floatformat:2 }} USD.</p>{% endif %}
     <p class="notice {% if financial_review or attempt.status == 'open' %}warning{% elif attempt.status == 'paid' %}success{% endif %}"
        role="status" aria-atomic="true" id="payment-outcome">{{ status_message }}</p>
     {% if auto_process %}

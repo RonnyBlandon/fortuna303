@@ -86,6 +86,7 @@ class PaymentListingTests(SimpleTestCase):
                                       provider="paypal", amount=70, created_at=datetime(2026, 12, 29))
         cancel = PaymentAttempt(service="first-payment", status="closed", provider="paypal", return_outcome="cancelled",
                                 amount=70, created_at=datetime(2026, 12, 29))
+        paid_attempt._prefetched_objects_cache = {"refunds": []}
         rows = payment_rows([paid], [cancel, paid_attempt], "renewal-vps", "first-payment")
         self.assertEqual([(row["id"], row["status"]) for row in rows], [(7, "Pagado"), (None, "Cancelado")])
         html = render_to_string("payments/payment-table.html", {
@@ -107,3 +108,38 @@ class PaymentListingTests(SimpleTestCase):
         self.assertEqual(rows[0]["status"], "Cancelado")
         self.assertEqual(rows[0]["id"], 8)
         self.assertIn("/payments/status/", rows[0]["attempt_url"])
+
+    def test_partial_refund_visible_on_original_paid_invoice(self):
+        paid = VpsPayment(id=7, status="Pagado", created_date=date(2026, 12, 29),
+                          expiration=date(2027, 1, 29), total=Decimal("70"), payment_method="Paypal",
+                          transaction_id="CAPTURETEST")
+        attempt = PaymentAttempt(service="first-payment", status="paid", fulfilled_payment_id=7,
+                                 provider="paypal", amount=70, created_at=datetime(2026, 12, 29))
+        attempt._prefetched_objects_cache = {"refunds": [
+            SimpleNamespace(amount=Decimal("20"), status="completed"),
+            SimpleNamespace(amount=Decimal("5"), status="pending")]}
+        rows = payment_rows([paid], [attempt], "renewal-vps", "first-payment")
+        self.assertEqual(len(rows), 1)
+        self.assertIn("Reembolso parcial", rows[0]["status"])
+        self.assertEqual(rows[0]["total"], Decimal("70"))
+
+class RefundWebhookTests(SimpleTestCase):
+    def test_only_verified_refund_event_is_reconciled(self):
+        import json
+        from django.test import RequestFactory
+        from applications.payments.views import WebhookPayPalView
+        from applications.payments.protocol import InvalidPayment
+        for event_type in ("PAYMENT.CAPTURE.REFUNDED", "PAYMENT.REFUND.PENDING", "PAYMENT.REFUND.FAILED"):
+            req = RequestFactory().post("/webhook-paypal/", data=json.dumps({
+                "id": "WH-TEST", "event_type": event_type, "resource": {"id": "REFUND-TEST"}}),
+                content_type="application/json")
+            with patch("applications.payments.views.PayPalOrders") as provider, patch(
+                    "applications.payments.refund_service.reconcile_refund") as reconcile:
+                client = provider.return_value.__enter__.return_value
+                client.verify_webhook.side_effect = InvalidPayment("Firma inválida")
+                self.assertEqual(WebhookPayPalView.as_view()(req).status_code, 400)
+                reconcile.assert_not_called()
+                client.verify_webhook.side_effect = None
+                reconcile.return_value = SimpleNamespace(status="completed")
+                self.assertEqual(WebhookPayPalView.as_view()(req).status_code, 200)
+                reconcile.assert_called_once_with("REFUND-TEST", paypal=client)

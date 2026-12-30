@@ -182,7 +182,10 @@ def suspend_user(user_id, kind, today, *, reconcile_only=False):
         action = pending_actions(user).first()
         new = action is None
         if new:
-            if reconcile_only or not operational_subscription(user) or not has_overdue_debt(user, kind, today):
+            from applications.payments.refund_service import refund_disconnect_due
+            refund_suspension = kind == Mt5Action.Kind.VPS and refund_disconnect_due(user)
+            if reconcile_only or (not refund_suspension and
+                    (not operational_subscription(user) or not has_overdue_debt(user, kind, today))):
                 return True
             accounts = list(AccountMt5.objects.select_for_update().filter(id_user=user, status="1")[:2])
             if not accounts:
@@ -220,8 +223,12 @@ def suspend_user(user_id, kind, today, *, reconcile_only=False):
         user.save(update_fields=["due_payments"])
         finish_action(action)
         service = SERVICES[VpsPayment if action.kind == Mt5Action.Kind.VPS else TraderPayment]
-        body = f"Se desconectó su cuenta MT5 por falta de pago de {service}. "
-        body += "Puede solicitar la reconexión en el panel cuando sus pagos estén al día."
+        from applications.payments.refund_service import refund_disconnect_due
+        if action.kind == Mt5Action.Kind.VPS and refund_disconnect_due(user):
+            body = "Se desconectó su cuenta MT5 tras finalizar el período de servicio reembolsado."
+        else:
+            body = f"Se desconectó su cuenta MT5 por falta de pago de {service}. "
+            body += "Puede solicitar la reconexión en el panel cuando sus pagos estén al día."
         transaction.on_commit(lambda: notify(user, "CUENTA METATRADER 5 DESCONECTADA", body))
     return True
 
@@ -264,7 +271,12 @@ def suspension_candidates(users, subscribers):
     pending = Mt5Action.objects.filter(
         user=OuterRef("pk"), finished_at__isnull=True, kind__in=SUSPENSIONS,
     )
-    return subscribers.filter(Exists(connected)) | users.filter(Exists(pending))
+    from applications.payments.models import PaymentRefund
+    refunds = PaymentRefund.objects.filter(attempt__user_id=OuterRef("pk"),
+        attempt__service__in=("first-payment", "renewal-vps"), status="completed",
+        attempt__environment=payment_environment())
+    return (subscribers.filter(Exists(connected)) | users.filter(Exists(pending))
+            | users.filter(subscriber=False).filter(Exists(connected), Exists(refunds)))
 
 
 def run_friday(*, buyer_id=None):

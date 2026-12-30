@@ -247,11 +247,11 @@ PayPal usa OAuth 2.0 y Orders v2. El retorno inicia un POST del propietario con 
 ### Preparación del despliegue
 
 - El propietario configura una sola aplicación de PayPal Live con credenciales, comercio receptor y webhook de la misma cuenta autorizada.
-- En esa aplicación registra `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING` y el evento de rechazo que corresponda, `PAYMENT.CAPTURE.DECLINED` o `PAYMENT.CAPTURE.DENIED`. Verifica que el evento incluye el identificador de la orden asociada.
+- En esa aplicación registra `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING` y el evento de rechazo que corresponda, `PAYMENT.CAPTURE.DECLINED` o `PAYMENT.CAPTURE.DENIED`. Verifica que el evento incluye el identificador de la orden asociada. Registra también `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.REFUND.PENDING` y `PAYMENT.REFUND.FAILED` para conciliar devoluciones.
 - Antes del cambio de versión, concilia las órdenes PayPal en tránsito y conserva las órdenes y referencias históricas para revisión según el procedimiento indicado.
 
 - Las migraciones `payments.0004_secure_payment_references` y `users.0002_secure_payment_references` amplían columnas y agregan el registro de intentos, sin migración de datos. Se verificaron sobre PostgreSQL temporal vacío y sobre registros sintéticos del esquema previo. Las dos bases de referencia quedan protegidas frente a estas migraciones en F-03.
-- La factura y el aviso administrativo se intentan después del commit. Un fallo de correo se registra y la acreditación se conserva. El administrador puede reenviar la factura según el tipo de pago. La aplicación no dispone de una cola durable para el envío ni automatiza reembolsos, disputas o reversos.
+- La factura y el aviso administrativo se intentan después del commit. Un fallo de correo se registra y la acreditación se conserva. El administrador puede reenviar la factura según el tipo de pago. La aplicación no dispone de una cola durable para el envío ni automatiza disputas o reversos. Los reembolsos PayPal se gestionan desde Admin.
 
 ## Alcance y resultados de F-02
 
@@ -338,3 +338,7 @@ Después del corte, ejecutar o esperar una sincronización completa y repetir el
 En la validación productiva posterior, comprobar la zona y los disparadores efectivos del Programador de tareas, la paridad del historial y de los importes con los corredores reales, los roles y la estrategia de CopyFactory, la eliminación remota y su visibilidad en consultas, y la entrega de correo. La aprobación de las pruebas sintéticas deja esas verificaciones para una intervención autorizada.
 
 El entorno de pruebas usa correo en memoria, respuestas de proveedores simuladas y bloqueo de red. El correo de recuperación se envía de forma síncrona, por lo que persiste una posible diferencia de tiempos en producción pese a la respuesta HTTP uniforme. La conciliación tras un fallo entre MetaApi y el commit local, la entrega real de correo en producción y la compatibilidad del terminal quedan pendientes de verificación operativa.
+
+## Reembolsos PayPal
+
+El superusuario abre el intento de pago acreditado desde su comprobante y elige **Gestionar reembolsos**. Indica importe en USD y motivo, confirma y verifica el resultado. El límite es el importe original menos los reembolsos confirmados; no se repite una solicitud pendiente o incierta. Si la devolución se realizó directamente en PayPal, usa su ID para conciliarla. Se conserva el comprobante original y se avisa al cliente y administrador. Una devolución parcial conserva el acceso; la total termina únicamente el período devuelto, sin cancelar períodos posteriores pagados. Si corresponde desconectar el VPS, el trabajo de suspensión existente reintenta las desconexiones pendientes. La baja ordinaria no devuelve dinero automáticamente. Las comisiones de gestión no revierten operaciones ni fondos del bróker.

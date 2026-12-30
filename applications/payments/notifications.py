@@ -88,3 +88,35 @@ def notify_payment(payment):
         )
     except Exception:
         logger.error("Falló el aviso administrativo de un pago confirmado.")
+
+def send_refund_notice(refund, *, admin=False):
+    from .refund_service import invoice_for_attempt, refund_total
+    payment = invoice_for_attempt(refund.attempt)
+    if not can_use_transaction(payment):
+        return False
+    service, context = payment_context(payment, admin=admin, confirmed_at=refund.completed_at)
+    total = refund_total(refund.attempt)
+    context.update(
+        heading="Reembolso confirmado", badge="REEMBOLSO PAYPAL",
+        intro=("PayPal confirmó la devolución al medio de pago original. "
+               + ("Se devolvió el importe íntegro del cobro." if total == payment.total
+                  else "La devolución es parcial; no cancela por sí sola la vigencia del servicio.")),
+        price=refund.amount, original_price=payment.total, refund_reason=refund.reason,
+        refund_reference=refund.provider_refund_id, transaction_id=payment.transaction_id,
+        status="Reembolsado" if total == payment.total else "Reembolso parcial",
+        action_url=settings.PAYMENT_RETURN_ORIGIN.rstrip("/") + (
+            reverse("admin:payments_paymentattempt_refund", args=[refund.attempt_id]) if admin
+            else reverse("payments_app:payments")),
+        button="Consultar devolución" if admin else "Ver mis pagos",
+    )
+    subject=f"Fortuna303 — Reembolso confirmado #{payment.pk}"
+    body=(f"{context['heading']}\n{service}\nComprobante #{payment.pk}\n"
+          f"Importe devuelto: {refund.amount:.2f} USD\nTotal original: {payment.total:.2f} USD\n"
+          f"Motivo: {refund.reason}\nReferencia PayPal: {refund.provider_refund_id}\n"
+          f"{context['action_url']}\nComprobante de reembolso. No constituye una factura fiscal.")
+    if admin:
+        return notification_admin_by_mail(subject, body, payment_buyer=payment.id_user.email, payment_context=context)
+    mail=create_mail(payment.id_user.email, subject, "payments/invoice.html", context)
+    mail.body=body
+    attach_payment_logo(mail)
+    return mail.send()

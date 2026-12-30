@@ -53,7 +53,7 @@ class PaymentsView(LoginRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         user_id = self.request.user.id
-        attempts = list(PaymentAttempt.objects.filter(user_id=user_id).order_by("-created_at", "-pk"))
+        attempts = list(PaymentAttempt.objects.filter(user_id=user_id).prefetch_related("refunds").order_by("-created_at", "-pk"))
         vps = VpsPayment.objects.vps_payments_by_user(user_id)
         trader = TraderPayment.objects.trader_payments_by_user(user_id)
         forex = ForexPlanPayment.objects.forex_payments_by_user(user_id)
@@ -136,6 +136,13 @@ def payment_rows(payments, attempts, renewal, initial=None):
             row["attempt_url"] = pending_status_url(chosen)
             row["status"] = ("Pagado · En revisión" if payment.status == "Pagado" and chosen.financial_review
                              else attempt_label(chosen) if payment.status == "Pagar" else payment.status)
+            if chosen.status == PaymentAttempt.Status.PAID:
+                refunds = getattr(chosen, "refunds", None)
+                if refunds is not None:
+                    from decimal import Decimal
+                    returned = sum((r.amount for r in refunds.all() if r.status == "completed"), Decimal("0.00"))
+                    if returned and payment.status != "Reembolsado":
+                        row["status"] = f"Reembolso parcial ({returned:.2f} USD)"
             row["payment_method"] = row["payment_method"] or chosen.get_provider_display()
             attached.update(a.pk for a in linked)
         rows.append(row)
@@ -342,6 +349,7 @@ class PaymentStatusView(LoginRequiredMixin, TemplateView):
             return_wait_ms=RETURN_SECONDS * 1000, pending_message=(RETURN_MESSAGES["cancel_review"] if self.reconciliation_route == "payments_app:payment_cancel"
                              else status_message(attempt, "pending")),
             processing_message=("Cancelando el pago…" if self.reconciliation_route == "payments_app:payment_cancel" else RETURN_MESSAGES["processing"]),
+            refunded_amount=sum((r.amount for r in attempt.refunds.all() if r.status == "completed"), 0),
             invoice=self.invoice(attempt), **kwargs,
         )
 
@@ -354,7 +362,7 @@ class PaymentStatusView(LoginRequiredMixin, TemplateView):
             return None
         payments = model.objects.with_consistent_owner() if model is TraderPayment else model.objects.all()
         return payments.filter(
-            pk=attempt.fulfilled_payment_id, id_user_id=attempt.user_id, status="Pagado",
+            pk=attempt.fulfilled_payment_id, id_user_id=attempt.user_id, status__in=("Pagado", "Reembolsado"),
             transaction_id=attempt.transaction_id, payment_method__iexact=attempt.provider,
             transaction_environment=attempt.environment,
         ).first()
@@ -451,6 +459,15 @@ class WebhookPayPalView(View):
             event = json.loads(request.body)
             if not isinstance(event, dict) or not valid_identifier(event.get("id")):
                 return HttpResponse(status=400)
+            if event.get("event_type") in {"PAYMENT.CAPTURE.REFUNDED", "PAYMENT.REFUND.PENDING", "PAYMENT.REFUND.FAILED"}:
+                resource = event.get("resource")
+                if not isinstance(resource, dict) or not valid_identifier(resource.get("id")):
+                    return HttpResponse(status=400)
+                from .refund_service import reconcile_refund
+                with PayPalOrders() as paypal:
+                    paypal.verify_webhook(event, request.headers)
+                    refund = reconcile_refund(resource["id"], paypal=paypal)
+                return HttpResponse(status=503 if refund and refund.status == "review" else 200)
             if event.get("event_type") not in self.events:
                 return HttpResponse(status=200)
             resource = event["resource"]

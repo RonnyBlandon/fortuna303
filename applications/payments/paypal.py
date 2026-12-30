@@ -200,6 +200,45 @@ class PayPalOrders:
         return self._request("POST", f"/v2/checkout/orders/{attempt.provider_order}/capture",
                              request_id=capture_key, json={})
 
+
+    def refund_capture(self, refund):
+        attempt = refund.attempt
+        require_attempt_environment(attempt, self.environment)
+        if not valid_identifier(attempt.transaction_id):
+            raise InvalidPayment("Falta la referencia de la captura.")
+        result = self._request("POST", f"/v2/payments/captures/{attempt.transaction_id}/refund",
+                               request_id=refund.pk, json={
+            "amount": {"currency_code": "USD", "value": f"{refund.amount:.2f}"},
+            "invoice_id": "F303R-" + refund.pk.hex,
+            "note_to_payer": refund.reason,
+        })
+        if not valid_identifier(result.get("id")):
+            raise ProviderUnavailable("PayPal no identificó la devolución.")
+        return result["id"]
+
+    def refund_details(self, refund_id):
+        if not valid_identifier(refund_id):
+            raise InvalidPayment("Identificador de reembolso no válido.")
+        data = self._request("GET", f"/v2/payments/refunds/{refund_id}")
+        if data.get("id") != refund_id:
+            raise InvalidPayment("PayPal devolvió otro reembolso.")
+        return data
+
+    def verify_refund_capture(self, attempt):
+        order = self.order(attempt)
+        unit = self.validate_order(attempt, order)
+        payments = unit.get("payments") or {}
+        captures = payments.get("captures") or []
+        if len(captures) != 1 or order["status"] != "COMPLETED":
+            raise InvalidPayment("El cobro original no está confirmado.")
+        capture = captures[0]
+        if (capture.get("id") != attempt.transaction_id or
+                capture.get("custom_id", attempt.reference) != attempt.reference or
+                not self._matches_amount(attempt, capture.get("amount")) or
+                capture.get("status") not in {"COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED"}):
+            raise InvalidPayment("La captura original no coincide.")
+        return capture, payments.get("refunds") or []
+
     def approval_url(self, order):
         if self.simulated:
             from .simulated_paypal import approval_path
@@ -304,6 +343,10 @@ class PayPalOrders:
             valid = False
         if not valid:
             raise InvalidPayment("La captura PayPal no coincide con el pago local.")
+        if (attempt.status == "paid" and attempt.transaction_id == capture["id"] and
+                order["status"] == "COMPLETED" and capture.get("status") in {"PARTIALLY_REFUNDED", "REFUNDED"}):
+            # A refund does not invalidate the original capture or re-fulfill it.
+            return "paid", capture["id"]
         if order["status"] == "COMPLETED" and capture.get("status") == "COMPLETED" and capture.get("final_capture") is True:
             return "paid", capture["id"]
         if order["status"] == "COMPLETED" and capture.get("status") in {"DECLINED", "FAILED", "DENIED"}:

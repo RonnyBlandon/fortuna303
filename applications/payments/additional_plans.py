@@ -38,7 +38,10 @@ def plan_registered(user, plan):
     if cancellation and cancellation.ends_on < business_date():
         # An ended membership never prevents a subsequent purchase.
         return history.filter(status="Pagar").exists()
-    return history.exclude(status="Cancelado").exists()
+    latest_effective = history.filter(status__in=("Pagado", "Reembolsado")).order_by("-expiration", "-pk").first()
+    if latest_effective and latest_effective.status == "Reembolsado" and (not paid or paid.expiration < business_date()):
+        return history.filter(status="Pagar").exists()
+    return history.exclude(status__in=("Cancelado", "Reembolsado")).exists()
 
 
 def plan_summary(user, plan):

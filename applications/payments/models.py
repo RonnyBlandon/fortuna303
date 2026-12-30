@@ -205,3 +205,25 @@ class PlanCancellation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["user", "plan", "paid_payment_id"], name="plan_cancellation_once_per_payment")
         ]
+
+class PaymentRefund(models.Model):
+    """One refund request linked to the original verified PayPal capture."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    attempt = models.ForeignKey(PaymentAttempt, related_name="refunds", on_delete=models.PROTECT)
+    actor = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=9, decimal_places=2)
+    reason = models.CharField(max_length=255)
+    status = models.CharField(max_length=12, default="requested", db_index=True)
+    provider_refund_id = models.CharField(max_length=255, null=True, blank=True, unique=True)
+    review_note = models.CharField(max_length=255, blank=True)
+    customer_mail = models.CharField(max_length=12, default="pending")
+    admin_mail = models.CharField(max_length=12, default="pending")
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name="fortuna_refund_positive")]
+
+    def __str__(self):
+        return f"{self.attempt.reference} - {self.amount} USD - {self.status}"
