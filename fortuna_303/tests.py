@@ -20,7 +20,7 @@ from applications.users.models import Level
 
 class CompatibilityTests(SimpleTestCase):
     def test_versions_and_urls(self):
-        self.assertEqual(django.get_version(), "6.1.3")
+        self.assertEqual(django.get_version(), "6.1.4")
         self.assertEqual(psycopg.pq.__impl__, "binary")
         for name in ("home_app:home", "users_app:user_login", "payments_app:payments", "vps_app:panel_user"):
             with self.subTest(name=name):
