@@ -16,7 +16,7 @@ from .settings.secrets import local_postgres
 
 
 TEST_DB = "test_fortuna303"
-VERSION = 180006
+VERSION = 180007
 LOCK_ID = 174930303
 
 

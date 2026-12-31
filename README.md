@@ -30,6 +30,14 @@ python manage.py runserver
 
 Abrir [http://127.0.0.1:8000](http://127.0.0.1:8000). En desarrollo se utiliza PayPal Sandbox sin dinero real y la integración de trading es simulada. Las credenciales privadas nunca se publican en Git.
 
+## Pruebas
+
+```bash
+python manage.py test
+```
+
+La suite usa una sola base temporal de PostgreSQL, eliminada al terminar.
+
 ## Despliegue
 
 Los pagos y reembolsos se han validado en Sandbox. El despliegue real requiere HTTPS y un webhook permanente; la integración de trading real queda pendiente de validación. Consultar la [guía de despliegue en Linux](deploy/linux/README.md).

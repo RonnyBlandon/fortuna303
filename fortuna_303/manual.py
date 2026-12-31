@@ -113,7 +113,7 @@ def check_manual_identity(connection):
               FROM pg_database WHERE datname = current_database()
         """)
         user = config["USER"]
-        expected = (LOCAL_DB, "127.0.0.1", "127.0.0.1", 5432, 180006, user, user, user, False)
+        expected = (LOCAL_DB, "127.0.0.1", "127.0.0.1", 5432, 180007, user, user, user, False)
         if cursor.fetchone() != expected:
             raise ImproperlyConfigured("La identidad, versión o propiedad de fortuna_local no coincide.")
 

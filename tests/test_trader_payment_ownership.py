@@ -14,7 +14,7 @@ from applications.vps.models import AccountManagement, Mt5Action
 from scripts_de_fortuna303 import funtions_payment as billing
 
 from .legacy_trader_fixtures import legacy_trader_ownership
-from .test_f05 import CLOSE_SETTING, END, FRIDAY, START, management, owner, pay
+from .test_trading_history_and_billing import CLOSE_SETTING, END, FRIDAY, START, management, owner, pay
 
 
 @override_settings(WEEKLY_TRADING_CLOSE=CLOSE_SETTING)
@@ -65,7 +65,7 @@ class TraderPaymentOwnershipTests(TestCase):
             self.assertEqual(self.client.get(url).status_code, 200 if visible else 404)
         page = self.client.get(listing, {"page2": 1}).json()
         self.assertEqual([row["id"] for row in page["trader_payments"]], [valid.pk])
-        self.assertEqual(page["trader_payments"][0]["id_management_id"], valid.id_management_id)
+        self.assertNotIn("id_management_id", page["trader_payments"][0])
         self.assertTrue(TraderPayment.objects.filter(pk=crossed.pk).exists())
 
     def test_crossed_invoice_does_not_trigger_panel_debt_notice(self):

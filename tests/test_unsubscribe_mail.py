@@ -5,14 +5,14 @@ from django.test import SimpleTestCase, override_settings
 from applications.users.models import User
 from applications.vps.notifications import notify_subscription_cancelled
 from fortuna_303.business_time import LOCAL_ZONE
-from fortuna_303.test_development_mail import MAILERS, SENDER, RECIPIENTS, OWNER, OTHER, SMTP_SEND
+from tests.test_development_mail import MAILERS, SENDER, RECIPIENTS, OWNER, OTHER, SMTP_SEND
 
 
 @override_settings(
     MAILERS=MAILERS, MANUAL_SMTP_USER=SENDER, MANUAL_SMTP_RECIPIENTS=RECIPIENTS,
     MANUAL_SANDBOX=True, PAYMENTS_LIVE_MODE=False, PAYMENT_ENVIRONMENT="sandbox",
     SIMULATED_PAYPAL=False, SANDBOX_BUYER_EMAILS={OWNER, OTHER}, FORTUNA_SECRETS={"EMAIL": SENDER},
-    PAYMENT_RETURN_ORIGIN="http://127.0.0.1:8017",
+    PAYMENT_RETURN_ORIGIN="http://127.0.0.1:8000",
 )
 class UnsubscribeMailTests(SimpleTestCase):
     def buyer(self, email=OWNER):

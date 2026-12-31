@@ -9,7 +9,7 @@ class LegalPagesTests(SimpleTestCase):
         guard=patch("fortuna_303.manual.ensure_manual_database")
         guard.start()
         self.addCleanup(guard.stop)
-        self.client.defaults["HTTP_HOST"]="127.0.0.1:8017"
+        self.client.defaults["HTTP_HOST"]="127.0.0.1:8000"
 
     def test_terms_match_checkout_and_cancellation_rules(self):
         response = self.client.get(reverse("home_app:terms"))

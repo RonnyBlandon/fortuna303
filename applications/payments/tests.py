@@ -16,7 +16,7 @@ from django.urls import reverse
 
 from applications.users.models import Level, User
 from applications.vps.models import AccountManagement, AccountMt5
-from fortuna_303.legacy_trader_fixtures import legacy_trader_ownership
+from tests.legacy_trader_fixtures import legacy_trader_ownership
 
 from .checkout import bind_order, record_result, reserve, start_checkout
 from .environment import PaymentEnvironment

@@ -11,7 +11,7 @@ from applications.payments.tests import (
     INVOICE, TEST_SECRETS, make_attempt, make_user, oauth, paypal_order, post_paypal, response,
 )
 from fortuna_303.manual import sandbox_credentials
-from fortuna_303.test_f08 import SANDBOX_INPUT
+from tests.test_local_configuration import SANDBOX_INPUT
 
 
 SECRETS = {**sandbox_credentials(SANDBOX_INPUT), "PAYPAL_MERCHANT_ID": "",
@@ -140,4 +140,3 @@ class ManualCheckoutTests(TestCase):
         with patch("requests.Session.request") as api:
             self.assertEqual(post_paypal(self.client, attempt).status_code, 503)
         api.assert_not_called()
-

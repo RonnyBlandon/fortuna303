@@ -21,11 +21,11 @@ class ReceiptDesignTests(SimpleTestCase):
                              payment_method='Paypal',transaction_environment='sandbox',transaction_id='demo-reference')
         with override_settings(MAILERS=mailers, MANUAL_SANDBOX=True, PAYMENT_ENVIRONMENT='sandbox',
                                MANUAL_SMTP_USER=sender, MANUAL_SMTP_RECIPIENTS=allowed,
-                               FORTUNA_SECRETS={'EMAIL':sender}, PAYMENT_RETURN_ORIGIN='http://127.0.0.1:8017'):
+                               FORTUNA_SECRETS={'EMAIL':sender}, PAYMENT_RETURN_ORIGIN='http://127.0.0.1:8000'):
             service, receipt=invoice_mail(payment,confirmed_at=datetime(2026,12,29,12))
             self.assertEqual(receipt.to,[buyer])
             self.assertIn('70.00 USD',receipt.body)
-            self.assertIn('http://127.0.0.1:8017/payments/',receipt.body)
+            self.assertIn('http://127.0.0.1:8000/payments/',receipt.body)
             with patch('django.core.mail.backends.smtp.EmailBackend.send_messages',side_effect=len) as smtp:
                 self.assertEqual(notification_admin_by_mail('Nuevo pago','Importe 70 USD',payment_buyer=buyer,
                                  payment_context=payment_context(payment,admin=True)[1]),1)

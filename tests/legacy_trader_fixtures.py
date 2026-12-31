@@ -4,7 +4,7 @@ from os import environ
 
 from django.db import connection, transaction
 
-from .postgres_runner import TEST_DB
+from fortuna_303.postgres_runner import TEST_DB
 
 
 @contextmanager

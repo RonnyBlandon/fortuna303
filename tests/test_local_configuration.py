@@ -166,7 +166,7 @@ class SandboxBoundaryTests(SimpleTestCase):
             "NAME": "fortuna_local", "HOST": "127.0.0.1", "PORT": 5432, "USER": "synthetic",
             "OPTIONS": {"hostaddr": "127.0.0.1"},
         }
-        expected = ("fortuna_local", "127.0.0.1", "127.0.0.1", 5432, 180006,
+        expected = ("fortuna_local", "127.0.0.1", "127.0.0.1", 5432, 180007,
                     "synthetic", "synthetic", "synthetic", False)
         cursor.fetchone.return_value = expected
         verify_manual_connection(None, connection)

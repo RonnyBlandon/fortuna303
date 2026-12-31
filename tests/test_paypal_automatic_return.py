@@ -12,7 +12,7 @@ from applications.payments.models import PaymentAttempt, VpsPayment
 from applications.payments.tests import (
     PAYPAL_HEADERS, TEST_SECRETS, make_attempt, make_user, oauth, paypal_order, response,
 )
-from fortuna_303.test_f08d import SECRETS, make_sandbox_user
+from tests.test_paypal_checkout import SECRETS, make_sandbox_user
 
 
 def status_url(attempt):

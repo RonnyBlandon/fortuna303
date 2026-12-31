@@ -18,8 +18,8 @@ from applications.payments.recovery import recover_attempt
 from applications.payments.tests import (
     PAYPAL_HEADERS, TEST_SECRETS, make_attempt, make_user, oauth, paypal_order, paypal_webhook_response, post_paypal, response,
 )
-from fortuna_303.test_f08f import run_request
-from fortuna_303.test_f08g import local_url
+from tests.test_payment_return_budget import run_request
+from tests.test_payment_recovery import local_url
 
 
 DISPOSITION = PaymentAttempt.BuyerDisposition

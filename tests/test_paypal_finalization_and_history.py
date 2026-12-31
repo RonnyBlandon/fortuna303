@@ -16,9 +16,9 @@ from applications.payments.checkout import CAPTURE_REVIEW, FINANCIAL_CONFLICT, R
 from applications.payments.models import PaymentAttempt, VpsPayment
 from applications.payments.recovery import recover_attempt
 from applications.payments.tests import INVOICE, TEST_SECRETS, make_attempt, make_user, oauth, paypal_order, post_paypal, response
-from fortuna_303.test_f08f import run_request
-from fortuna_303.test_f08g import local_url
-from fortuna_303.test_f08i import capture_keys
+from tests.test_payment_return_budget import run_request
+from tests.test_payment_recovery import local_url
+from tests.test_payment_conflicts import capture_keys
 
 
 TRACKING = PaymentAttempt.CaptureTracking

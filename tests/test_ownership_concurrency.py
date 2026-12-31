@@ -16,7 +16,7 @@ from applications.payments.models import TraderPayment
 from applications.vps.models import AccountManagement, Mt5Action
 from scripts_de_fortuna303 import funtions_payment as billing
 
-from .test_f05 import CUTOFF, END, FRIDAY, START, owner, pay
+from .test_trading_history_and_billing import CUTOFF, END, FRIDAY, START, owner, pay
 
 
 class OwnershipConcurrencyTests(TransactionTestCase):
