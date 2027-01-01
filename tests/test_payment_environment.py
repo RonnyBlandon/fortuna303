@@ -77,10 +77,28 @@ class ProductionIsolationTests(SimpleTestCase):
         for changes in (
             {"FORTUNA_ENVIRONMENT": "development"}, {"FORTUNA_ENVIRONMENT": None},
             {"PAYMENTS_LIVE_MODE": False}, {"MANUAL_SANDBOX": True},
-            {"PAYPAL_CLIENT_ID": "synthetic-same", "PAYPAL_SANDBOX_CLIENT_ID": "synthetic-same"},
+            {"PAYPAL_LIVE_CLIENT_ID": "synthetic-same", "PAYPAL_SANDBOX_CLIENT_ID": "synthetic-same"},
         ):
             with self.subTest(keys=list(changes)), self.assertRaises(ImproperlyConfigured):
                 load_production({**PRODUCTION, **changes})
+
+    def test_live_paypal_reads_explicit_production_names(self):
+        config = load_production({**PRODUCTION, **{
+            "PAYPAL_LIVE_CLIENT_ID": "synthetic-live-client",
+            "PAYPAL_LIVE_CLIENT_SECRET": "synthetic-live-secret",
+            "PAYPAL_LIVE_MERCHANT_ID": "LVEABCDE23456",
+            "PAYPAL_SANDBOX_CLIENT_ID": "synthetic-sandbox-client",
+            "PAYPAL_SANDBOX_CLIENT_SECRET": "synthetic-sandbox-secret",
+            "PAYPAL_SANDBOX_MERCHANT_ID": "SYNTHETC23456",
+        }})["FORTUNA_SECRETS"]
+        with override_settings(**LIVE, FORTUNA_SECRETS=config), patch(
+            "requests.Session.request", return_value=oauth()
+        ) as api:
+            with PayPalOrders() as paypal:
+                self.assertEqual(paypal.merchant, "LVEABCDE23456")
+                paypal.authenticate()
+            self.assertEqual(api.call_args.args[1], "https://api-m.paypal.com/v1/oauth2/token")
+            self.assertEqual(api.call_args.kwargs["auth"], ("synthetic-live-client", "synthetic-live-secret"))
 
     def test_prod_refuses_dsn_multiple_hosts_and_effective_libpq_overrides(self):
         for changes in (
@@ -288,7 +306,7 @@ class ManualSandboxIsolationTests(TestCase):
         provider.assert_not_called()
         self.assertFalse(buyer.sandbox_buyer)
 
-    @override_settings(FORTUNA_SECRETS={**TEST_SECRETS, "PAYPAL_MERCHANT_ID": "", "PAYPAL_WEBHOOK_ID": ""})
+    @override_settings(FORTUNA_SECRETS={**TEST_SECRETS, "PAYPAL_WEBHOOK_ID": ""})
     def test_synthetic_registration_and_independent_checkout_use_only_sandbox_endpoints(self):
         Level.objects.create(account_level="0", min_balance=0, max_balance=100, price=20)
         result = self.client.post(reverse("users_app:user_register"), {

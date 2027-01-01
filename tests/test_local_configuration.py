@@ -114,20 +114,20 @@ class SandboxBoundaryTests(SimpleTestCase):
         config = sandbox_credentials({
             **SANDBOX_INPUT,
             "STRIPE_PRIVATE_KEY": "sk_live_Synthetic",
-            "PAYPAL_MERCHANT_ID": "LIVEABCDE2345",
+            "PAYPAL_LIVE_MERCHANT_ID": "LIVEABCDE2345",
             "PAYPAL_WEBHOOK_ID": "LIVEWEBHOOK123",
             "METAAPI_TOKEN": "synthetic-production-token",
         })
         self.assertNotIn("STRIPE_PRIVATE_KEY", config)
-        self.assertEqual(config["PAYPAL_CLIENT_ID"], SANDBOX_INPUT["PAYPAL_SANDBOX_CLIENT_ID"])
-        self.assertEqual(config["PAYPAL_MERCHANT_ID"], SANDBOX_INPUT["PAYPAL_SANDBOX_MERCHANT_ID"])
+        self.assertEqual(config["PAYPAL_SANDBOX_CLIENT_ID"], SANDBOX_INPUT["PAYPAL_SANDBOX_CLIENT_ID"])
+        self.assertEqual(config["PAYPAL_SANDBOX_MERCHANT_ID"], SANDBOX_INPUT["PAYPAL_SANDBOX_MERCHANT_ID"])
         self.assertEqual(config["PAYPAL_WEBHOOK_ID"], "")
         self.assertNotIn("METAAPI_TOKEN", config)
 
     def test_rejects_live_keys_and_known_live_identifiers(self):
         cases = (
-            {"PAYPAL_CLIENT_ID": SANDBOX_INPUT["PAYPAL_SANDBOX_CLIENT_ID"]},
-            {"PAYPAL_MERCHANT_ID": SANDBOX_INPUT["PAYPAL_SANDBOX_MERCHANT_ID"]},
+            {"PAYPAL_LIVE_CLIENT_ID": SANDBOX_INPUT["PAYPAL_SANDBOX_CLIENT_ID"]},
+            {"PAYPAL_LIVE_MERCHANT_ID": SANDBOX_INPUT["PAYPAL_SANDBOX_MERCHANT_ID"]},
             {"PAYPAL_SANDBOX_WEBHOOK_ID": "SYNTHETICWEBHOOK", "PAYPAL_WEBHOOK_ID": "SYNTHETICWEBHOOK"},
         )
         for values in cases:

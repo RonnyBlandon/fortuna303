@@ -71,17 +71,20 @@ def development_mail(values, mode, recipient):
 
 def sandbox_credentials(values):
     specs = {
-        "PAYPAL_CLIENT_ID": (r"[A-Za-z0-9_-]{20,}", "PAYPAL_SANDBOX_CLIENT_ID"),
-        "PAYPAL_CLIENT_SECRET": (r"[A-Za-z0-9_-]{20,}", "PAYPAL_SANDBOX_CLIENT_SECRET"),
-        "PAYPAL_MERCHANT_ID": (r"[2-9A-HJ-NP-Z]{13}", "PAYPAL_SANDBOX_MERCHANT_ID"),
-        "PAYPAL_WEBHOOK_ID": (r"[A-Z0-9]{10,}", "PAYPAL_SANDBOX_WEBHOOK_ID"),
+        "CLIENT_ID": r"[A-Za-z0-9_-]{20,}",
+        "CLIENT_SECRET": r"[A-Za-z0-9_-]{20,}",
+        "MERCHANT_ID": r"[2-9A-HJ-NP-Z]{13}",
+        "WEBHOOK_ID": r"[A-Z0-9]{10,}",
     }
     result = {}
-    for target, (pattern, source) in specs.items():
+    for suffix, pattern in specs.items():
+        source = f"PAYPAL_SANDBOX_{suffix}"
+        live = "PAYPAL_WEBHOOK_ID" if suffix == "WEBHOOK_ID" else f"PAYPAL_LIVE_{suffix}"
+        target = "PAYPAL_WEBHOOK_ID" if suffix == "WEBHOOK_ID" else source
         value = values.get(source)
         if not value:
             result[target] = ""
-        elif not isinstance(value, str) or not re.fullmatch(pattern, value) or value == values.get(target):
+        elif not isinstance(value, str) or not re.fullmatch(pattern, value) or value == values.get(live):
             raise ImproperlyConfigured(f"Formato o procedencia de prueba inválidos para {source}.")
         else:
             result[target] = value

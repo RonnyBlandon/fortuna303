@@ -31,7 +31,7 @@ def production_secrets(base_dir):
     if values.get("PAYMENTS_LIVE_MODE", True) is not True or values.get("MANUAL_SANDBOX", False) is not False:
         raise ImproperlyConfigured("El modo de pagos no coincide con el perfil productivo.")
     for suffix in ("CLIENT_ID", "CLIENT_SECRET", "MERCHANT_ID", "WEBHOOK_ID"):
-        live = values.get(f"PAYPAL_{suffix}")
+        live = values.get("PAYPAL_WEBHOOK_ID" if suffix == "WEBHOOK_ID" else f"PAYPAL_LIVE_{suffix}")
         if live and live == values.get(f"PAYPAL_SANDBOX_{suffix}"):
             raise ImproperlyConfigured("La configuración productiva contiene una coincidencia con PayPal Sandbox.")
     return values

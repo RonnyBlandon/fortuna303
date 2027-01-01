@@ -6,7 +6,6 @@ from uuid import NAMESPACE_URL, uuid5
 
 import requests
 from django.conf import settings
-from django.db import transaction
 from django.urls import reverse
 
 from fortuna_303.settings.secrets import get_secret
@@ -60,11 +59,11 @@ class PayPalOrders:
         self.live = settings.PAYMENTS_LIVE_MODE
         self.api = "https://api-m.paypal.com" if self.live else "https://api-m.sandbox.paypal.com"
         self.host = "www.paypal.com" if self.live else "www.sandbox.paypal.com"
-        self.merchant = MERCHANT if self.simulated else settings.FORTUNA_SECRETS.get("PAYPAL_MERCHANT_ID")
-        if (self.live or self.merchant) and (
-            not isinstance(self.merchant, str) or not re.fullmatch(r"[2-9A-HJ-NP-Z]{13}", self.merchant)
-        ):
-            raise ProviderUnavailable("Falta configurar PAYPAL_MERCHANT_ID válido para el comercio receptor.")
+        self.credential_prefix = "PAYPAL_LIVE" if self.live else "PAYPAL_SANDBOX"
+        self.merchant = MERCHANT if self.simulated else settings.FORTUNA_SECRETS.get(f"{self.credential_prefix}_MERCHANT_ID")
+        if not isinstance(self.merchant, str) or not re.fullmatch(r"[2-9A-HJ-NP-Z]{13}", self.merchant):
+            name = f"{self.credential_prefix}_MERCHANT_ID"
+            raise ProviderUnavailable(f"Falta configurar {name} válido para el comercio receptor.")
         self.session = None if self.simulated else requests.Session()
         if self.session is not None:
             self.session.trust_env = False
@@ -117,7 +116,7 @@ class PayPalOrders:
         if self.simulated:
             return
         if self.token is None:
-            credentials = (get_secret("PAYPAL_CLIENT_ID"), get_secret("PAYPAL_CLIENT_SECRET"))
+            credentials = (get_secret(f"{self.credential_prefix}_CLIENT_ID"), get_secret(f"{self.credential_prefix}_CLIENT_SECRET"))
             token = self._json("POST", "/v1/oauth2/token", auth=credentials,
                                data={"grant_type": "client_credentials"})
             access = token.get("access_token")
@@ -146,6 +145,7 @@ class PayPalOrders:
                 "reference_id": attempt.reference,
                 "custom_id": attempt.reference,
                 "description": attempt.description,
+                "payee": {"merchant_id": self.merchant},
                 "amount": {"currency_code": "USD", "value": f"{attempt.amount:.2f}"},
             }],
             "payment_source": {"paypal": {"experience_context": {
@@ -156,34 +156,11 @@ class PayPalOrders:
                 "cancel_url": settings.PAYMENT_RETURN_ORIGIN + reverse("payments_app:payment_cancel", args=[attempt.pk]),
             }}},
         }
-        if self.merchant:
-            body["purchase_units"][0]["payee"] = {"merchant_id": self.merchant}
         return body
 
     def create_order(self, attempt):
         require_attempt_environment(attempt, self.environment)
         order = self._request("POST", "/v2/checkout/orders", request_id=attempt.pk, json=self.order_body(attempt))
-        if not self.merchant:
-            # Only our OAuth-authenticated create response can establish the seller.
-            # GET responses and browser-supplied orders cannot establish this binding.
-            try:
-                merchant = order["purchase_units"][0]["payee"]["merchant_id"]
-            except (KeyError, IndexError, TypeError):
-                raise ProviderUnavailable(
-                    "PayPal no identificó el vendedor al crear la orden. Configure PAYPAL_SANDBOX_MERCHANT_ID."
-                ) from None
-            if not isinstance(merchant, str) or not re.fullmatch(r"[2-9A-HJ-NP-Z]{13}", merchant):
-                raise InvalidPayment("PayPal devolvió una identidad de comercio inválida.")
-            self.merchant = merchant
-            self.validate_order(attempt, order)
-            from .models import PaymentAttempt
-            with transaction.atomic():
-                current = PaymentAttempt.objects.select_for_update().get(pk=attempt.pk, provider="paypal")
-                if current.provider_customer and current.provider_customer != merchant:
-                    raise InvalidPayment("El comercio PayPal cambió respecto al intento original.")
-                current.provider_customer = merchant
-                current.save(update_fields=["provider_customer"])
-                attempt.provider_customer = merchant
         return order
 
     def order(self, attempt, order_id=None):
@@ -292,8 +269,8 @@ class PayPalOrders:
 
     def validate_order(self, attempt, order):
         require_attempt_environment(attempt, self.environment)
-        merchant = self.merchant or attempt.provider_customer
-        if not merchant or (self.merchant and attempt.provider_customer and self.merchant != attempt.provider_customer):
+        merchant = self.merchant
+        if attempt.provider_customer and merchant != attempt.provider_customer:
             raise InvalidPayment("Falta una identidad verificada del vendedor para este intento PayPal.")
         try:
             units = order["purchase_units"]

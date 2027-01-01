@@ -6,7 +6,7 @@ from django.urls import reverse
 from applications.payments.checkout import checkout_configuration_error, start_checkout
 from applications.payments.models import PaymentAttempt, VpsPayment
 from applications.payments.paypal import PayPalOrders
-from applications.payments.protocol import InvalidPayment
+from applications.payments.protocol import InvalidPayment, ProviderUnavailable
 from applications.payments.tests import (
     INVOICE, TEST_SECRETS, make_attempt, make_user, oauth, paypal_order, post_paypal, response,
 )
@@ -14,7 +14,7 @@ from fortuna_303.manual import sandbox_credentials
 from tests.test_local_configuration import SANDBOX_INPUT
 
 
-SECRETS = {**sandbox_credentials(SANDBOX_INPUT), "PAYPAL_MERCHANT_ID": "",
+SECRETS = {**sandbox_credentials(SANDBOX_INPUT),
            "PAYPAL_WEBHOOK_ID": "", "EMAIL": "fortuna@example.invalid"}
 
 
@@ -37,8 +37,19 @@ class ManualCheckoutTests(TestCase):
         cls.user = make_sandbox_user("f08d")
         cls.other = make_sandbox_user("f08d-other")
 
-    def test_optional_requirements_do_not_disable_checkout(self):
+    def test_optional_webhook_does_not_disable_checkout(self):
         self.assertEqual(checkout_configuration_error(), "")
+
+    @override_settings(FORTUNA_SECRETS={**SECRETS, "PAYPAL_SANDBOX_MERCHANT_ID": ""})
+    def test_missing_sandbox_merchant_blocks_checkout_before_provider(self):
+        self.assertIn("PAYPAL_SANDBOX_MERCHANT_ID", checkout_configuration_error())
+        with patch("requests.Session.request") as api:
+            with self.assertRaisesRegex(ProviderUnavailable, "PAYPAL_SANDBOX_MERCHANT_ID"):
+                PayPalOrders()
+            with self.assertRaisesRegex(InvalidPayment, "PAYPAL_SANDBOX_MERCHANT_ID"):
+                start_checkout(self.user.pk, "first-payment", "", None)
+            api.assert_not_called()
+        self.assertFalse(PaymentAttempt.objects.exists())
 
     @override_settings(FORTUNA_SECRETS=TEST_SECRETS)
     def test_authenticated_reconciliation_is_idempotent(self):
@@ -104,7 +115,7 @@ class ManualCheckoutTests(TestCase):
         self.assertEqual((invoice.status, invoice.payment_method, invoice.total), ("Pagado", "Paypal", INVOICE["total"]))
         self.assertEqual(VpsPayment.objects.count(), 1)
 
-    def test_paypal_creation_pins_oauth_seller_and_capture_needs_no_webhook(self):
+    def test_paypal_creation_uses_configured_seller_and_capture_needs_no_webhook(self):
         with patch("requests.Session.request") as send:
             def provider(method,url,**kwargs):
                 if url.endswith("/token"): return oauth()
@@ -112,7 +123,7 @@ class ManualCheckoutTests(TestCase):
                 order=paypal_order(attempt,"CREATED")
                 order["id"]="ORDERPINNED"
                 if method=="POST" and url.endswith("/orders"):
-                    self.assertNotIn("payee",kwargs["json"]["purchase_units"][0])
+                    self.assertEqual(kwargs["json"]["purchase_units"][0]["payee"], {"merchant_id": "SYNTHETC23456"})
                 return response(order,201)
             send.side_effect=provider
             state,_=start_checkout(self.user.pk,"first-payment","",None,"paypal")
@@ -126,14 +137,18 @@ class ManualCheckoutTests(TestCase):
             self.client.post(reverse("payments_app:paypal_confirmation"),{"token":attempt.provider_order})
         self.assertEqual(VpsPayment.objects.get().status,"Pagado")
 
-    def test_paypal_get_cannot_establish_or_change_seller(self):
-        attempt=make_attempt(self.user,"paypal")
+    def test_paypal_get_cannot_change_configured_or_original_seller(self):
+        attempt = make_attempt(self.user, "paypal")
         with PayPalOrders() as paypal:
-            with self.assertRaises(InvalidPayment): paypal.validate_order(attempt,paypal_order(attempt))
-            attempt.provider_customer="SYNTHETC23456"
-            order=paypal_order(attempt)
-            order["purchase_units"][0]["payee"]["merchant_id"]="OTHERABC23456"
-            with self.assertRaises(InvalidPayment): paypal.validate_order(attempt,order)
+            paypal.validate_order(attempt, paypal_order(attempt))
+            attempt.provider_customer = "OTHERABC23456"
+            with self.assertRaises(InvalidPayment):
+                paypal.validate_order(attempt, paypal_order(attempt))
+            attempt.provider_customer = "SYNTHETC23456"
+            order = paypal_order(attempt)
+            order["purchase_units"][0]["payee"]["merchant_id"] = "OTHERABC23456"
+            with self.assertRaises(InvalidPayment):
+                paypal.validate_order(attempt, order)
 
     def test_unsigned_webhooks_rejected_without_signing_configuration(self):
         attempt = make_attempt(self.user, "paypal")

@@ -26,8 +26,10 @@ from .protocol import InvalidPayment, parse_reference
 
 TEST_SECRETS = {
     **settings.FORTUNA_SECRETS,
-    "PAYPAL_CLIENT_ID": "synthetic-client", "PAYPAL_CLIENT_SECRET": "synthetic-secret",
-    "PAYPAL_MERCHANT_ID": "SYNTHETC23456", "PAYPAL_WEBHOOK_ID": "SYNTHETICWEBHOOK",
+    "PAYPAL_LIVE_CLIENT_ID": "synthetic-client", "PAYPAL_LIVE_CLIENT_SECRET": "synthetic-secret",
+    "PAYPAL_LIVE_MERCHANT_ID": "SYNTHETC23456",
+    "PAYPAL_SANDBOX_CLIENT_ID": "synthetic-sandbox-client", "PAYPAL_SANDBOX_CLIENT_SECRET": "synthetic-sandbox-secret",
+    "PAYPAL_SANDBOX_MERCHANT_ID": "SYNTHETC23456", "PAYPAL_WEBHOOK_ID": "SYNTHETICWEBHOOK",
 }
 PAYPAL_HEADERS = {
     "HTTP_PAYPAL_AUTH_ALGO": "SHA256withRSA", "HTTP_PAYPAL_CERT_URL": "https://example.invalid/cert",
@@ -175,7 +177,7 @@ class PayPalTests(TestCase):
         def api(method, url, **kwargs):
             attempt = PaymentAttempt.objects.get(user=self.buyer)
             if url.endswith("/v1/oauth2/token"):
-                self.assertEqual(kwargs["auth"], ("synthetic-client", "synthetic-secret"))
+                self.assertEqual(kwargs["auth"], ("synthetic-sandbox-client", "synthetic-sandbox-secret"))
                 self.assertEqual(kwargs["data"], {"grant_type": "client_credentials"})
                 return oauth()
             self.assertEqual(url, "https://api-m.sandbox.paypal.com/v2/checkout/orders")

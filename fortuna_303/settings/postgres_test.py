@@ -8,8 +8,8 @@ SECRET_KEY = get_random_secret_key()
 ALLOWED_HOSTS = ["testserver"]
 FORTUNA_SECRETS = {
     "EMAIL": "fortuna@example.invalid",
-    "PAYPAL_CLIENT_ID": "",
-    "PAYPAL_CLIENT_SECRET": "",
+    "PAYPAL_SANDBOX_CLIENT_ID": "",
+    "PAYPAL_SANDBOX_CLIENT_SECRET": "",
     "METAAPI_TOKEN": "",
 }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

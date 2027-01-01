@@ -279,7 +279,7 @@ def pending_status_url(attempt):
 
 
 def creation_marker(attempt, paypal):
-    scope = "local-paypal-simulation" if paypal.simulated else get_secret("PAYPAL_CLIENT_ID")
+    scope = "local-paypal-simulation" if paypal.simulated else get_secret(f"{paypal.credential_prefix}_CLIENT_ID")
     body = paypal.order_body(attempt)
     serialized = json.dumps([attempt.provider, attempt.environment, settings.PAYMENTS_LIVE_MODE, scope, body], sort_keys=True)
     fingerprint = salted_hmac("fortuna303.checkout.creation", serialized, algorithm="sha256").hexdigest()[:16]
@@ -290,9 +290,14 @@ def creation_marker(attempt, paypal):
 def authorize_creation(attempt, paypal, *, replay=False):
     user = User.objects.select_for_update().get(pk=attempt.user_id)
     verify_target(attempt, user, lock=True)
+    if attempt.provider_customer and attempt.provider_customer != paypal.merchant:
+        raise InvalidPayment("El vendedor PayPal no coincide con el intento original.")
+    attempt.provider_customer = paypal.merchant
+    fields = ["provider_customer"]
     if not replay:
         attempt.return_outcome = creation_marker(attempt, paypal)
-        attempt.save(update_fields=["return_outcome"])
+        fields.append("return_outcome")
+    attempt.save(update_fields=fields)
 
 
 def close_uncreated(attempt, outcome):
@@ -328,8 +333,8 @@ def checkout_configuration_error():
     from .simulated_paypal import enabled
     if not settings.MANUAL_SANDBOX or enabled():
         return ""
-    required = ("PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET")
-    missing = [key.replace("PAYPAL_", "PAYPAL_SANDBOX_") for key in required if not settings.FORTUNA_SECRETS.get(key)]
+    required = ("PAYPAL_SANDBOX_CLIENT_ID", "PAYPAL_SANDBOX_CLIENT_SECRET", "PAYPAL_SANDBOX_MERCHANT_ID")
+    missing = [key for key in required if not settings.FORTUNA_SECRETS.get(key)]
     return "Falta configurar " + ", ".join(missing) + " en secret.json." if missing else ""
 
 
